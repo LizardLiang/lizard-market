@@ -18,7 +18,14 @@ func TestAresOwnWorktreeFromOutsideCwd(t *testing.T) {
 		agent string
 		deny  bool
 	}{
-		{"real: cd into own worktree then reset", `cd ` + wt + ` && git status --short | head -3; git reset --hard 27fb5d63 | tail -1; git branch --show-current`, id, false},
+		{"cd into own worktree, one && chain", `cd ` + wt + ` && git status --short | head -3 && git reset --hard 27fb5d63 | tail -1`, id, false},
+		{"cd into own worktree, reset after a semicolon", `cd ` + wt + ` && git status --short | head -3; git reset --hard 27fb5d63`, id, true},
+		{"cd piped, so it runs in a subshell", `cd ` + wt + ` | git reset --hard abc`, id, true},
+		{"cd inside a subshell", `(cd ` + wt + ` && git status); git reset --hard abc`, id, true},
+		{"cd then || reset", `cd ` + wt + ` || git reset --hard abc`, id, true},
+		{"cd in the background", `cd ` + wt + ` & git reset --hard abc`, id, true},
+		{"cd then a semicolon", `cd ` + wt + `; git reset --hard abc`, id, true},
+		{"cd on a later line", "echo x\ncd " + wt + " && git reset --hard abc", id, true},
 		{"real: git -C own worktree reset", `git -C ` + wt + ` reset --hard 27fb5d63`, id, false},
 		{"backslash drive path", `cd C:\repo\.claude\worktrees\agent-abc123 && git reset --hard abc`, id, false},
 		{"quoted cd operand", `cd "` + wt + `" && git reset --hard abc`, id, false},

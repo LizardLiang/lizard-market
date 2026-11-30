@@ -147,6 +147,14 @@ func aresDirOperand(rest string) (string, bool) {
 	return rest, true
 }
 
+// gateChainBreakRE spots, on a quote-masked command, every construct after
+// which a failed `cd` leaves the next command in the old directory: `;`, `||`,
+// a background `&`, a newline, a subshell or a group.
+var gateChainBreakRE = regexp.MustCompile(`;|\|\||(?:^|[^&>])&(?:[^&]|$)|[\r\n(){}]`)
+
+// gateCdThenAndRE matches a command that opens with `cd <operand> &&`.
+var gateCdThenAndRE = regexp.MustCompile(`^\s*\S+\s+(?:"[^"]*"|'[^']*'|[^\s|&;]+)\s*&&`)
+
 // aresOwnWorktreeRoot returns the root of the agent worktree an absolute,
 // literal path names when that worktree belongs to agentID, or "".
 func aresOwnWorktreeRoot(target, agentID string) string {
@@ -171,7 +179,8 @@ func aresOwnWorktreeRoot(target, agentID string) string {
 //  1. every git command runs inside `<root>/.claude/worktrees/agent-<id>/`:
 //     the payload cwd is inside it, or the first directory the command names
 //     is an absolute literal path into the worktree of the payload's own
-//     agentID and no git command runs before that;
+//     agentID, that `cd` opens the command, no git command runs before it, and
+//     the rest of the command is one `&&` chain, so a failed `cd` ends it;
 //  2. the command gives git no other place to act: every `cd`-like target and
 //     every `git -C` operand is a literal path inside that same worktree, and
 //     no `GIT_DIR` / `GIT_WORK_TREE` / `--git-dir` / `--work-tree` appears.
@@ -194,7 +203,7 @@ func aresStaysInOwnWorktree(command, cwd, agentID string) bool {
 		return aresResolveInside(from, operand, root)
 	}
 	segs, _, _ := flattenShellSegments(command)
-	for _, seg := range segs {
+	for n, seg := range segs {
 		eff := strings.TrimSpace(gateEffectiveSegmentText(seg.raw))
 		fields := strings.Fields(eff)
 		if len(fields) == 0 {
@@ -207,6 +216,9 @@ func aresStaysInOwnWorktree(command, cwd, agentID string) bool {
 		if gateDirVerbs[head] {
 			operand, ok := aresDirOperand(strings.TrimPrefix(eff, fields[0]))
 			if !ok {
+				return false
+			}
+			if !inside && (n != 0 || !gateCdThenAndRE.MatchString(command) || gateChainBreakRE.MatchString(maskQuoted(command))) {
 				return false
 			}
 			if dir, ok = resolve(dir, operand); !ok {
