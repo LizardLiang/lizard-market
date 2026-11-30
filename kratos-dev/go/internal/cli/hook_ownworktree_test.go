@@ -59,6 +59,16 @@ func TestAresOwnWorktreeFromOutsideCwd(t *testing.T) {
 		{"restore --staged --source", `git restore --staged --source=HEAD~1 src/a.ts`, id, true},
 		{"plain restore", `git restore src/a.ts`, id, true},
 		{"restore -- file named like a flag", `git restore -- --staged`, id, true},
+		{"restore --staged dot", `git restore --staged .`, id, true},
+		{"restore --staged repo root pathspec", `git restore --staged :/`, id, true},
+		{"restore --staged pathspec magic", `git restore --staged ':(glob)src/*.ts'`, id, true},
+		{"restore --staged glob", `git restore --staged 'src/*.ts'`, id, true},
+		{"restore --staged directory", `git restore --staged src/`, id, true},
+		{"restore --staged no operand", `git restore --staged`, id, true},
+		{"restore --staged dot after dashes", `git restore --staged -- .`, id, true},
+		{"restore --staged -C main checkout dot", `git -C /c/repo restore --staged .`, id, true},
+		{"restore --staged dot inside own worktree", `cd ` + wt + ` && git restore --staged .`, id, false},
+		{"restore --staged two files", `git restore --staged src/a.ts src/b.ts`, id, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -29,7 +29,7 @@ import (
 
 // aresGitDenyReason is the deny text for a forbidden git form in an Ares
 // subagent.
-const aresGitDenyReason = "Ares never runs git stash/checkout/switch/restore/clean or a hard reset outside its own .claude/worktrees/agent-<id>/ checkout: worktrees share one stash list and the user's dirty files are off-limits. Baseline = copy the files to the scratchpad or use a temporary worktree (git worktree add). Creating a branch (checkout -b / switch -c) is allowed."
+const aresGitDenyReason = "Ares never runs git stash/checkout/switch/restore/clean or a hard reset outside its own .claude/worktrees/agent-<id>/ checkout, which it reaches with one cd \"<absolute own worktree>\" && ... chain or git -C <absolute own worktree> ..., except git restore --staged with explicit file paths: worktrees share one stash list and the user's dirty files are off-limits. Baseline = copy the files to the scratchpad or use a temporary worktree (git worktree add). Creating a branch (checkout -b / switch -c) is allowed."
 
 // aresHookBypassDenyReason is the deny text for a commit that skips the
 // project's own hooks.
@@ -177,10 +177,11 @@ func aresOwnWorktreeRoot(target, agentID string) string {
 // checkout or a restore. Both parts must hold:
 //
 //  1. every git command runs inside `<root>/.claude/worktrees/agent-<id>/`:
-//     the payload cwd is inside it, or the first directory the command names
+//     the payload cwd is inside it; or the first directory the command names
 //     is an absolute literal path into the worktree of the payload's own
-//     agentID, that `cd` opens the command, no git command runs before it, and
-//     the rest of the command is one `&&` chain, so a failed `cd` ends it;
+//     agentID and either a `cd` to it opens the command (no git command runs
+//     before it and the rest is one `&&` chain, so a failed `cd` ends it) or
+//     the git command carries `-C <that path>` itself;
 //  2. the command gives git no other place to act: every `cd`-like target and
 //     every `git -C` operand is a literal path inside that same worktree, and
 //     no `GIT_DIR` / `GIT_WORK_TREE` / `--git-dir` / `--work-tree` appears.
@@ -265,33 +266,44 @@ func aresStaysInOwnWorktree(command, cwd, agentID string) bool {
 }
 
 // aresRestoreIndexOnly reports whether the arguments after `git restore` only
-// reset the index: `--staged` (or `-S`) with no other option than `-q`, so no
-// file on disk changes. `--worktree`, `-W`, a combined `-SW` and `--source` are
-// not in that list.
+// reset the index of named files: `--staged` (or `-S`) with no other option
+// than `-q`, so no file on disk changes, and at least one operand that is a
+// literal file path. A bare `.`, `:/`, any `:`-prefixed pathspec magic, a glob
+// character, a variable, a directory operand ending in `/`, and no operand at
+// all are not literal files: they could drop the user's whole staged set.
+// `--worktree`, `-W`, a combined `-SW` and `--source` are not in the option list.
 func aresRestoreIndexOnly(rest string) bool {
-	staged := false
+	staged, operands, afterDashes := false, 0, false
 	for _, f := range strings.Fields(rest) {
-		if f == "--" {
-			break
-		}
-		if !strings.HasPrefix(f, "-") {
+		if !afterDashes && f == "--" {
+			afterDashes = true
 			continue
 		}
-		switch f {
-		case "--staged", "-S":
-			staged = true
-		case "-q", "--quiet":
-		default:
+		if !afterDashes && strings.HasPrefix(f, "-") {
+			switch f {
+			case "--staged", "-S":
+				staged = true
+			case "-q", "--quiet":
+			default:
+				return false
+			}
+			continue
+		}
+		p := strings.Trim(f, `"'`)
+		if p == "" || p == "." || p == ".." || strings.HasPrefix(p, ":") || strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) ||
+			strings.ContainsAny(p, "*?[$`") {
 			return false
 		}
+		operands++
 	}
-	return staged
+	return staged && operands > 0
 }
 
 // aresForbiddenGit reports whether one segment is a git form Ares may not run.
 // own is the result of aresStaysInOwnWorktree for the whole command. Inside an
 // agent worktree a hard reset, `checkout -- <file>` and `restore` are allowed;
-// stash and clean never are, because the stash list is shared.
+// anywhere else only `restore --staged <explicit files>` is. Stash and clean
+// never are, because the stash list is shared.
 func aresForbiddenGit(seg shellSegment, own bool) bool {
 	eff := strings.TrimLeft(strings.TrimSpace(gateEffectiveSegmentText(seg.raw)), "({ ")
 	m := gateAresGitHeadRE.FindStringSubmatch(eff)
