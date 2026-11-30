@@ -162,11 +162,6 @@ var (
 	// after: the `&` in `2>&1` is a segment separator, so `ls 2>&1 | grep x`
 	// would otherwise be cut into `ls 2`, `1 ` and ` grep x` and denied.
 	gateInertRedirectRE = regexp.MustCompile(`(?i)\s*\d?>\s*(?:/dev/null|nul)\b|\s*\d?>&\d`)
-	// gateInPlaceFlagRE matches an in-place flag anywhere in a sed invocation:
-	// `sed -n -i`, `sed --quiet -i` and `sed --in-place` all edit the file. The
-	// leading (^|\s) is what keeps `--quiet` (which contains an "i") out of the
-	// short-flag alternative.
-	gateInPlaceFlagRE = regexp.MustCompile(`(?i)(?:^|\s)(?:-[a-z]*i[a-z]*|--in-place)\b`)
 	// gateFindActionRE matches the find actions that delete, run a program, or
 	// write a file. The -fprint family is easy to miss: `find . -fprintf out
 	// "%p"` needs no shell redirect to create a file.

@@ -267,10 +267,12 @@ func aresStaysInOwnWorktree(command, cwd, agentID string) bool {
 
 // aresRestoreIndexOnly reports whether the arguments after `git restore` only
 // reset the index of named files: `--staged` (or `-S`) with no other option
-// than `-q`, so no file on disk changes, and at least one operand that is a
-// literal file path. A bare `.`, `:/`, any `:`-prefixed pathspec magic, a glob
-// character, a variable, a directory operand ending in `/`, and no operand at
-// all are not literal files: they could drop the user's whole staged set.
+// than `-q`, so no file on disk changes, and at least one explicit path. A
+// `.` or `..` operand (also as a last path component), `:/`, any `:`-prefixed
+// pathspec magic, a glob character, a variable, an operand ending in `/`, and no
+// operand at all are refused: they could drop the user's whole staged set. A
+// bare directory name such as `src` cannot be told from a file without reading
+// the disk, so it passes.
 // `--worktree`, `-W`, a combined `-SW` and `--source` are not in the option list.
 func aresRestoreIndexOnly(rest string) bool {
 	staged, operands, afterDashes := false, 0, false
@@ -290,7 +292,7 @@ func aresRestoreIndexOnly(rest string) bool {
 			continue
 		}
 		p := strings.Trim(f, `"'`)
-		if p == "" || p == "." || p == ".." || strings.HasPrefix(p, ":") || strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) ||
+		if p == "" || p == "." || p == ".." || strings.HasSuffix(p, "/.") || strings.HasSuffix(p, "/..") || strings.HasPrefix(p, ":") || strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) ||
 			strings.ContainsAny(p, "*?[$`") {
 			return false
 		}

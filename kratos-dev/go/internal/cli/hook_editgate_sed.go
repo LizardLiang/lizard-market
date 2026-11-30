@@ -97,8 +97,9 @@ var gateSedLongFlags = map[string]bool{
 //     --file (the script comes from a file), and every other option, including
 //     an abbreviated long option;
 //   - the script test (sedScriptReadOnly) rejects a script word that holds a
-//     command substitution, and any command beyond p d n q = l and s///; a plain
-//     variable counts as text.
+//     command substitution, and any command beyond p d n q = l and s///. A plain
+//     variable inside a script is read as the text VAR; its value at run time
+//     is not checked.
 //
 // With varOperand the command must be `sed [flags] <script> "$f"`: one literal
 // script word, the variable as the only file, and no -e, so the variable cannot

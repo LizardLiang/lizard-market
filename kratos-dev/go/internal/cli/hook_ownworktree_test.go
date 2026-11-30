@@ -68,6 +68,8 @@ func TestAresOwnWorktreeFromOutsideCwd(t *testing.T) {
 		{"restore --staged dot after dashes", `git restore --staged -- .`, id, true},
 		{"restore --staged -C main checkout dot", `git -C /c/repo restore --staged .`, id, true},
 		{"restore --staged dot inside own worktree", `cd ` + wt + ` && git restore --staged .`, id, false},
+		{"restore --staged dot component", `git restore --staged ./.`, id, true},
+		{"restore --staged parent component", `git restore --staged src/..`, id, true},
 		{"restore --staged two files", `git restore --staged src/a.ts src/b.ts`, id, false},
 	}
 	for _, tc := range cases {
