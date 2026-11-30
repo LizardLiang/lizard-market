@@ -100,37 +100,14 @@ func leadingAssignmentHijacks(body string) bool {
 	}
 }
 
-// sedVarOperandOK accepts `sed [flags] <script> "$f"`: the variable is the last
-// operand, one literal script word precedes it, and no -e/-f flag lets the
-// variable be the script. A quoted script is one word whatever spaces it holds;
-// body is the segment text the words are counted on.
+// sedVarOperandOK accepts `sed [flags] <script> "$f"` when the variable is the
+// only variable reference and the last word, and sedReadOnly accepts the flags
+// and the script.
 func sedVarOperandOK(tokens []string, body string) bool {
 	if len(tokens) < 3 || len(gateVarRefRE.FindAllString(strings.Join(tokens, " "), -1)) != 1 || !gateVarRefRE.MatchString(tokens[len(tokens)-1]) {
 		return false
 	}
-	for _, t := range tokens[1 : len(tokens)-1] {
-		switch {
-		case strings.HasPrefix(t, "--"):
-			if strings.HasPrefix(t, "--expression") || strings.HasPrefix(t, "--file") {
-				return false
-			}
-		case strings.HasPrefix(t, "-") && len(t) > 1:
-			if strings.ContainsAny(t[1:], "ef") {
-				return false
-			}
-		}
-	}
-	quoted := strings.Fields(strings.ReplaceAll(maskQuoted(gateEffectiveSegmentText(body)), `"`, ""))
-	if len(quoted) < 3 || !gateVarRefRE.MatchString(quoted[len(quoted)-1]) {
-		return false
-	}
-	words := 0
-	for _, t := range quoted[1 : len(quoted)-1] {
-		if !(strings.HasPrefix(t, "-") && len(t) > 1) {
-			words++
-		}
-	}
-	return words == 1
+	return sedReadOnly(body, true)
 }
 
 // gateWriteMutatorHeads are programs that change files, processes or services
@@ -680,7 +657,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 		return !gatePSOperatorRE.MatchString(args[0])
 	}
 	if gateVarGuardedHeads[head] && hasVarFlagOrOperand(strings.Fields(strings.ReplaceAll(masked, `"`, ""))) {
-		return !(head == "sed" && sedVarOperandOK(tokens, body) && !gateInPlaceFlagRE.MatchString(masked))
+		return !(head == "sed" && sedVarOperandOK(tokens, body))
 	}
 	if (head == "export" || head == "set" || head == "declare" || head == "setenv") && leadingAssignmentHijacks(strings.Join(args, " ")) {
 		return true
@@ -703,7 +680,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 	case "git":
 		return gitWrites(args, masked)
 	case "sed":
-		return gateInPlaceFlagRE.MatchString(masked)
+		return !sedReadOnly(body, false)
 	case "find":
 		return gateFindActionRE.MatchString(masked)
 	case "fd", "fdfind":
