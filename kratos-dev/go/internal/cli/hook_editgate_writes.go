@@ -101,13 +101,13 @@ func leadingAssignmentHijacks(body string) bool {
 }
 
 // sedVarOperandOK accepts `sed [flags] <script> "$f"`: the variable is the last
-// operand, a literal script word precedes it, and no -e/-f flag lets the
-// variable be the script.
-func sedVarOperandOK(tokens []string) bool {
+// operand, one literal script word precedes it, and no -e/-f flag lets the
+// variable be the script. A quoted script is one word whatever spaces it holds;
+// body is the segment text the words are counted on.
+func sedVarOperandOK(tokens []string, body string) bool {
 	if len(tokens) < 3 || len(gateVarRefRE.FindAllString(strings.Join(tokens, " "), -1)) != 1 || !gateVarRefRE.MatchString(tokens[len(tokens)-1]) {
 		return false
 	}
-	words := 0
 	for _, t := range tokens[1 : len(tokens)-1] {
 		switch {
 		case strings.HasPrefix(t, "--"):
@@ -118,7 +118,15 @@ func sedVarOperandOK(tokens []string) bool {
 			if strings.ContainsAny(t[1:], "ef") {
 				return false
 			}
-		default:
+		}
+	}
+	quoted := strings.Fields(strings.ReplaceAll(maskQuoted(gateEffectiveSegmentText(body)), `"`, ""))
+	if len(quoted) < 3 || !gateVarRefRE.MatchString(quoted[len(quoted)-1]) {
+		return false
+	}
+	words := 0
+	for _, t := range quoted[1 : len(quoted)-1] {
+		if !(strings.HasPrefix(t, "-") && len(t) > 1) {
 			words++
 		}
 	}
@@ -672,7 +680,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 		return !gatePSOperatorRE.MatchString(args[0])
 	}
 	if gateVarGuardedHeads[head] && hasVarFlagOrOperand(strings.Fields(strings.ReplaceAll(masked, `"`, ""))) {
-		return !(head == "sed" && sedVarOperandOK(tokens) && !gateInPlaceFlagRE.MatchString(masked))
+		return !(head == "sed" && sedVarOperandOK(tokens, body) && !gateInPlaceFlagRE.MatchString(masked))
 	}
 	if (head == "export" || head == "set" || head == "declare" || head == "setenv") && leadingAssignmentHijacks(strings.Join(args, " ")) {
 		return true
