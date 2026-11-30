@@ -251,7 +251,7 @@ const credentialGuardReason = "This command reads or uses stored credentials. Th
 
 // credentialSecretKeywordRE matches a connection-string or URI key whose value
 // is a credential: Password/Pwd (ADO.NET), AccountKey/SharedAccessKey (Azure
-// storage), client_secret (OAuth). This is the target of the 2026-09-15 KPIM
+// storage), client_secret (OAuth). This is the target of the 2026-09-15
 // incident's own pipeline, `grep -o 'Password=[^;]*' | cut -d= -f2`. A keyword
 // with no trailing `=` (`grep -n "Password" file`, a config key search) never
 // matches — it names the line a secret sits on, not the value.
@@ -375,7 +375,7 @@ func gateEffectiveSegmentText(raw string) string {
 
 // credentialGuardDecision inspects one Bash/PowerShell command for a database
 // or cloud client run with a credential already in reach, or a pipeline that
-// pulls one out of a config file — the shape of the KPIM incident, where
+// pulls one out of a config file — the shape of that incident, where
 // inline Iris grepped a password out of Web.config and ran sqlcmd against a
 // production host on the user's behalf, unasked. ok is false when neither
 // pattern matches; the caller falls through to the rest of the gate.

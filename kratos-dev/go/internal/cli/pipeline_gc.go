@@ -122,7 +122,7 @@ func pipelineGCIn(root string, maxAge time.Duration, dryRun bool, now time.Time)
 
 // pipelineGCCmd is `kratos pipeline gc`: retire feature folders that only add
 // noise — legacy stage keys the CLI cannot advance, or no activity for --days.
-// LizMeter alone had 23 feature folders, many with 10-/11- stage keys, so every
+// One project alone had 23 feature folders, many with 10-/11- stage keys, so every
 // `pipeline next` asked "which feature?" (2026-09 review).
 func pipelineGCCmd() *cobra.Command {
 	var days int

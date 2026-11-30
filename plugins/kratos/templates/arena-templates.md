@@ -266,7 +266,7 @@ project/
 ```markdown
 Frontmatter: as above, plus `scope: <globs where this flow's code lives>`
 
-# Flow: <name in the user's terms — e.g. Order jobs (print, 安排出貨)>
+# Flow: <name in the user's terms — e.g. Order jobs (print, ship)>
 
 ## Entry points
 | Trigger | Handler (file:function) |

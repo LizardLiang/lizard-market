@@ -25,7 +25,7 @@ var landedWaiverRE = regexp.MustCompile(`(?i)landed-not-applicable:`)
 // the final report must name the commit the work landed in (or waive with
 // LANDED-NOT-APPLICABLE: <reason>), and when a cwd is known and is a git
 // repository, that commit must exist there. Uncommitted work "pending manual
-// check" lost an entire Ares+Hermes cycle on LizMeter #63 (2026-09 review).
+// check" lost an entire Ares+Hermes cycle (2026-09 review).
 //
 // report is the text to check — LastAssistantMessage, or the delivered
 // SubagentHandback message when Ares used one — so both the SubagentStop gate

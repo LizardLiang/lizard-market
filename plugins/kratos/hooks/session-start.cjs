@@ -434,8 +434,8 @@ function formatMemoriesCompact(cwd, capture) {
 
 // The `## Environment` section of handoff.md: servers and ports, worktrees
 // and branches, restart commands — what Iris/Ares stood up and what a
-// compaction summary tends to drop (2026-10-26 09:06: the fake Mallbic server
-// was forgotten and the user asked for a real token). Up to 15 lines, same
+// compaction summary tends to drop (a local fake server
+// is forgotten and the user is asked for a real token). Up to 15 lines, same
 // freshness gate as the handoff head.
 function formatEnvironmentFacts(cwd) {
   try {

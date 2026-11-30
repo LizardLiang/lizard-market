@@ -26,7 +26,7 @@ import (
 // real report arrives later, as an <agent-message from="…"> entry in
 // Hermes's own transcript, and that arrival resumes Hermes. Nothing stopped
 // Hermes from calling SubagentHandback the moment its own first pass ended,
-// before any child had reported — the NETZERO 09-17 incident, where two
+// before any child had reported — the 09-17 incident, where two
 // confirmed BLOCKERs never reached the caller.
 //
 // This gate reads Hermes's own subagent transcript, matches each launch to
@@ -51,7 +51,7 @@ import (
 // non-tool-result entry, keeps an unrelated Read/Grep result inert.
 
 // handbackStallTimeout bounds how long this gate keeps denying with no
-// forward motion. Real data for calibration (09-17 NETZERO transcript):
+// forward motion. Real data for calibration (09-17 transcript):
 // children finished 11 to 22 minutes after launch, and the longest gap
 // between two sibling finishes was 8 minutes — 30 minutes clears both with
 // room to spare before the gate lets a hand-back through with children still
@@ -513,7 +513,7 @@ type handbackBlock struct {
 // handbackLine is the subset of one transcript JSONL entry this gate reads.
 //
 // Origin is Claude Code's own structured peer hand-back marker. Ground truth
-// from a real Hermes transcript (09-17 NETZERO, agent-ae8cddbbbfd689d03.jsonl
+// from a real Hermes transcript (09-17, agent-ae8cddbbbfd689d03.jsonl
 // — shape only, never its text): it sits at the TOP LEVEL of a "user" entry
 // whose message content is a plain string in 2 of 3 real reports, and nested
 // under attachment.origin on a "queued_command" attachment in the third.

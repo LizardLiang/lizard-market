@@ -822,7 +822,7 @@ func handleHermesStart(input subagentStartInput) error {
 	// A child's async report resumes Hermes and fires this hook again with
 	// Hermes's own, unchanged agent id (see hermes.md Step 3b). That resume
 	// must not look like a fresh spawn: it kept resetting every tier mark and
-	// the block-count guard on the NETZERO 09-17 review, so the guard never
+	// the block-count guard, so the guard never
 	// tripped and Hermes re-answered `for t in T1..T8; do hermes-list check
 	// $t; done` against a blank slate every time. Only a genuinely different
 	// agent id — an actual new Hermes spawn — starts the checklist over.

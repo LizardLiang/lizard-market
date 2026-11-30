@@ -3,20 +3,20 @@
 Applies whenever a mission changes a design document, diagram, image export, or slide deck
 (`.md`, `.drawio`, `.svg`, `.png` exports, `.pptx`, `.docx`). The injected **Artifact Edits**
 protocol section is the short form; this file is the detail. The rules come from one week of
-corrections on NETZERO design work: wrong page / wrong file / wrong section eight times,
+corrections on design work: wrong page / wrong file / wrong section eight times,
 "can you view your outcome, it is ugly", six near-identical "this is self-talking" trims.
 
 ## 1. Resolve the target before you touch it
 
 1. Identify **file, page/slide, and section** exactly. Pages and slides get both the name and the
-   1-based index (`page 9 "AI 單據辨識"`, `slide 12`). The draw.io desktop CLI `-p` flag is
+   1-based index (`page 9 "Overview"`, `slide 12`). The draw.io desktop CLI `-p` flag is
    1-based; python-pptx `slides[i]` is 0-based — say which convention you used.
-2. If the reference could match more than one thing — sibling files (`VITALNetZero-AICopilot.drawio`
-   vs `VITALNetZero-AICopilot-sequence.drawio`), a heading that appears twice, "the table" when
+2. If the reference could match more than one thing — sibling files (`system.drawio`
+   vs `system-sequence.drawio`), a heading that appears twice, "the table" when
    there are three — echo your resolution in one line and stop for confirmation. A wrong-target
    edit costs a revert plus the user's trust; a one-line echo costs nothing.
 3. Echo the resolved target in one line before the first edit, even when unambiguous:
-   `Target: docs/x.drawio · page 4 "方案 A" (index 4) · block "Web API"`.
+   `Target: docs/x.drawio · page 4 "Option A" (index 4) · block "Web API"`.
 
 ## 2. Look at your output before you report it
 

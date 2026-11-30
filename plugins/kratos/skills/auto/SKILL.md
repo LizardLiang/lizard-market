@@ -46,7 +46,7 @@ This skill handles only the clearly non-pipeline utilities directly. Everything 
 | "wrap", "wrap up the session", "write a handoff", "end session" | Wrap mode | `Skill(skill: "kratos:wrap")` |
 | "greet", "motivate", "inspire me" | Greet mode | `Skill(skill: "kratos:greet")` |
 | "mark task N done", "task complete", "done with task" while a `.claude/feature/*/status.json` has `pipeline["7-implementation"].mode == "user"` | User Mode task completion | `Skill(skill: "kratos:task-complete")` |
-| "add task", "my todos", "mark done", "is #N done" (no User Mode feature active) | Project todo MCP first: tools whose names contain `todo` (e.g. `mcp__lizmeter-todo__*`) are the user's system of record — call them inline; spawn Ananke only when no such MCP exists | inline MCP call, else `Task(subagent_type: "kratos:ananke")` |
+| "add task", "my todos", "mark done", "is #N done" (no User Mode feature active) | Project todo MCP first: tools whose names contain `todo` (e.g. `mcp__<tracker>__*`) are the user's system of record — call them inline; spawn Ananke only when no such MCP exists | inline MCP call, else `Task(subagent_type: "kratos:ananke")` |
 | "review", "code review", "review my changes", "review PR" | Review mode (Hermes + Cassandra in parallel) | `Skill(skill: "kratos:review")` |
 | "what does X do", question about project/code/git | Inquiry mode | `Skill(skill: "kratos:inquiry")` |
 | "explain", "walk me through", "context restore" | Explain mode | `Skill(skill: "kratos:explain")` |

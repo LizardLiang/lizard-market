@@ -268,7 +268,7 @@ var memoryStopwords = func() map[string]bool {
 // memoryContentTokens is memoryTokens minus stopwords, single-character
 // tokens (CJK bigrams are two runes and survive) and bare numbers or version
 // tags (19000, v2, 2026): a port or a date shared by two unrelated facts
-// inflated the overlap on 2026-10-23 ("Mallbic is the stock master" was
+// inflated the overlap on 2026-10-23 ("X is the stock master" was
 // rejected as a near-duplicate of "v2 dev backend host port is 19000").
 func memoryContentTokens(text string) map[string]bool {
 	set := memoryTokens(text)

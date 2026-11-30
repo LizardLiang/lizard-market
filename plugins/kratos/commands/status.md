@@ -35,7 +35,7 @@ The JSON gives you, per feature: `stage_number`/`total_stages`, `progress_pct`, 
 
 ### Step 1b: Plans ready but not implemented
 
-Odysseus plans live outside the pipeline, so `pipeline status` cannot see them. List every `.claude/.Arena/tactical-plans/*.md` whose frontmatter says `status: ready` and check whether its slug (or the ticket `#N` in its Request section) appears in `git log --oneline -100`. Plans with no matching commit go in a short **Planned, not implemented** list with the resume command `/kratos:quick implement the approved plan at <path>`. This is where approved plans go to die: a 0.047-ambiguity plan for NETZERO became LizMeter #62 on 2026-09-01 and was never built.
+Odysseus plans live outside the pipeline, so `pipeline status` cannot see them. List every `.claude/.Arena/tactical-plans/*.md` whose frontmatter says `status: ready` and check whether its slug (or the ticket `#N` in its Request section) appears in `git log --oneline -100`. Plans with no matching commit go in a short **Planned, not implemented** list with the resume command `/kratos:quick implement the approved plan at <path>`. An approved plan with no commit is otherwise never built.
 
 ### Step 2: Render the Dashboard
 
