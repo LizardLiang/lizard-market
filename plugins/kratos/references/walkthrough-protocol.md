@@ -7,13 +7,19 @@ Read by Iris (WORK mode) before the first step of a walkthrough, before a test r
 ## 1. Walkthrough (the user drives, you guide)
 
 **Setup — before the first hint:**
-1. **One backend, one env file.** Every key the flow needs (`INTEGRATION_SECRET_KEY`, seeds off, test flags) in that one file. A second, keyless backend made the token unreadable and drew "what the fuck" (2026-10-24 04:18).
+1. **One backend, one env file.** Every key the flow needs (integration secrets, seeds off, test flags) in that one file. A second, keyless backend made the token unreadable and drew "what the fuck" (2026-10-24 04:18).
 2. **One window per role, nothing stale.** Close every other app window first, except the signed-in session of item 3; a stale operator window on the wrong backend was misdiagnosed as a permission bug for two turns.
 3. **One signed-in session per app, kept alive.** Run each app under one named session (`agent-browser --session <app>`).
    - **Reuse before you ask.** Run `agent-browser session list` and open the app in the live session. Ask for a sign-in only when that session shows the login page.
-   - **Sign-in.** Use a seeded test account when the project notes hold one. When the permission check blocks the password, the user types it: open the login page in the headed window, bring the window to the front, fill the account name, then ask once and name the window and its URL. Do not load a saved login file (`--state`); the permission check denies it. "i dont see where should i sign in" (2026-11-26). "you open nothing i have nothing to sign in" (2026-11-27).
-   - **Keep that session open.** Do not `close` or kill it, also not in cleanup. Many apps hold the login in a session cookie, and a closed browser loses it. A `--profile` folder keeps only lasting cookies and local storage. Give every extra browser its own session name and close that one.
-4. **Say what will be written where.** Before the first step that writes to an external system (an ERP, a marketplace, a vendor API), state it in one line and get a yes. Every record created carries a test marker (for example `TEST_*`) in name and code, overriding app defaults. One unmarked click once created a record in a live account; cleanup took an hour.
+   - **Sign-in.** Use a seeded test account when the project notes hold one. When the permission check blocks the password, the user types it. Before you ask:
+     1. Open the login page in the headed window.
+     2. Put that window in front of the other windows.
+     3. Fill the account name.
+     4. Ask one time. Name the window and its URL.
+
+     Do not load a saved login file (`--state`). The permission check denies it.
+   - **Keep that session open.** Do not `close` or kill it. This applies to cleanup too. Many apps hold the login in a session cookie, and a closed browser loses it. A `--profile` folder keeps only lasting cookies and local storage. Give every extra browser its own session name and close that one.
+4. **Say what will be written where.** Before the first step that writes to an external system (an ERP, a marketplace, a vendor API), state it in one line and get a yes. Every record created carries a test marker (for example `TEST_*`) in name and code. The marker replaces the app's default code. One unmarked click once created a record in a live account; cleanup took an hour.
 5. **Pre-flight every step's data.** Before the first hint, check that each step has the records it needs (a form that requires an item of one type needs one to exist) and create the missing ones with the test marker. Delete what the build left behind: fixtures Ares left in the test DB confuse the user.
 6. **Register every external write** as it happens — `.claude/.Arena/test-data-register.md`, one line: `<date> · <system> · <record id/code> · <delete call or screen>`. Cleanup reads this file; never a memory of what "probably" got created.
 
