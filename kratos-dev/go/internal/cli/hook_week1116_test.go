@@ -150,7 +150,7 @@ func TestAresOwnWorktreeGitWeek1116(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := aresBashGate(tc.cmd, tc.cwd)
+			got := aresBashGate(tc.cmd, tc.cwd, "")
 			if tc.deny && got.Decision != "deny" {
 				t.Errorf("decision %q, want deny", got.Decision)
 			}
@@ -258,16 +258,16 @@ func TestAresOwnWorktreeReachReview(t *testing.T) {
 		"git -C $MAIN " + reset[4:],
 		"GIT_DIR=" + main + "/.git " + reset,
 	} {
-		if got := aresBashGate(c, agent); got.Decision != "deny" {
+		if got := aresBashGate(c, agent, ""); got.Decision != "deny" {
 			t.Errorf("%q from the agent worktree: decision %q, want deny", c, got.Decision)
 		}
 	}
 	for _, c := range []string{"git --no-pager " + reset[4:], "git --git-dir=.git " + reset[4:], "git -c core.x=1 " + reset[4:]} {
-		if got := aresBashGate(c, main); got.Decision != "deny" {
+		if got := aresBashGate(c, main, ""); got.Decision != "deny" {
 			t.Errorf("%q from the main checkout: decision %q, want deny", c, got.Decision)
 		}
 	}
-	if got := aresBashGate("git -c core.x=1 "+reset[4:]+" abc", agent); got.Decision != "" {
+	if got := aresBashGate("git -c core.x=1 "+reset[4:]+" abc", agent, ""); got.Decision != "" {
 		t.Errorf("git -c reset inside the agent worktree: decision %q, want pass", got.Decision)
 	}
 }

@@ -147,22 +147,52 @@ func aresDirOperand(rest string) (string, bool) {
 	return rest, true
 }
 
+// aresOwnWorktreeRoot returns the root of the agent worktree an absolute,
+// literal path names when that worktree belongs to agentID, or "".
+func aresOwnWorktreeRoot(target, agentID string) string {
+	target = strings.TrimSpace(target)
+	if len(target) >= 2 && (target[0] == '"' || target[0] == '\'') && target[len(target)-1] == target[0] {
+		target = target[1 : len(target)-1]
+	}
+	target = gateSlashPath(target)
+	if agentID == "" || strings.ContainsAny(target, "$~%`(){}*?<>|;&!\"' \t\r\n") || !gateAbsPathRE.MatchString(target) {
+		return ""
+	}
+	root := aresWorktreeRoot(target)
+	if root == "" || path.Base(root) != "agent-"+strings.ToLower(agentID) {
+		return ""
+	}
+	return root
+}
+
 // aresStaysInOwnWorktree is the rule that lets Ares run a hard reset, a path
 // checkout or a restore. Both parts must hold:
 //
-//  1. the payload cwd is inside `<root>/.claude/worktrees/agent-<id>/`;
+//  1. every git command runs inside `<root>/.claude/worktrees/agent-<id>/`:
+//     the payload cwd is inside it, or the first directory the command names
+//     is an absolute literal path into the worktree of the payload's own
+//     agentID and no git command runs before that;
 //  2. the command gives git no other place to act: every `cd`-like target and
 //     every `git -C` operand is a literal path inside that same worktree, and
 //     no `GIT_DIR` / `GIT_WORK_TREE` / `--git-dir` / `--work-tree` appears.
 //
 // A directory change the rule cannot read (a variable head, `eval`, a flag or
 // redirect on the `cd`, `cd` used as a later word) returns false.
-func aresStaysInOwnWorktree(command, cwd string) bool {
+func aresStaysInOwnWorktree(command, cwd, agentID string) bool {
 	root := aresWorktreeRoot(cwd)
-	if root == "" || gateGitRedirectsTreeRE.MatchString(command) {
+	inside := root != ""
+	if (!inside && agentID == "") || gateGitRedirectsTreeRE.MatchString(command) {
 		return false
 	}
 	dir := aresNormPath(cwd)
+	resolve := func(from, operand string) (string, bool) {
+		if root == "" {
+			if root = aresOwnWorktreeRoot(operand, agentID); root == "" {
+				return "", false
+			}
+		}
+		return aresResolveInside(from, operand, root)
+	}
 	segs, _, _ := flattenShellSegments(command)
 	for _, seg := range segs {
 		eff := strings.TrimSpace(gateEffectiveSegmentText(seg.raw))
@@ -179,9 +209,10 @@ func aresStaysInOwnWorktree(command, cwd string) bool {
 			if !ok {
 				return false
 			}
-			if dir, ok = aresResolveInside(dir, operand, root); !ok {
+			if dir, ok = resolve(dir, operand); !ok {
 				return false
 			}
+			inside = true
 			continue
 		}
 		for _, f := range fields[1:] {
@@ -192,7 +223,7 @@ func aresStaysInOwnWorktree(command, cwd string) bool {
 		if head != "git" {
 			continue
 		}
-		cur := dir
+		cur, curInside := dir, inside
 		for i := 1; i < len(fields); i++ {
 			f := strings.Trim(fields[i], `"'`)
 			if !strings.HasPrefix(f, "-") {
@@ -202,9 +233,10 @@ func aresStaysInOwnWorktree(command, cwd string) bool {
 			case f == "-C" && i+1 < len(fields):
 				i++
 				var ok bool
-				if cur, ok = aresResolveInside(cur, fields[i], root); !ok {
+				if cur, ok = resolve(cur, fields[i]); !ok {
 					return false
 				}
+				curInside = true
 			case f == "-C", strings.HasPrefix(f, "-C"):
 				return false
 			case f == "-c":
@@ -213,8 +245,35 @@ func aresStaysInOwnWorktree(command, cwd string) bool {
 				return false // may take the next word as its value; the next option would go unread
 			}
 		}
+		if !curInside {
+			return false
+		}
 	}
 	return true
+}
+
+// aresRestoreIndexOnly reports whether the arguments after `git restore` only
+// reset the index: `--staged` (or `-S`) with no other option than `-q`, so no
+// file on disk changes. `--worktree`, `-W`, a combined `-SW` and `--source` are
+// not in that list.
+func aresRestoreIndexOnly(rest string) bool {
+	staged := false
+	for _, f := range strings.Fields(rest) {
+		if f == "--" {
+			break
+		}
+		if !strings.HasPrefix(f, "-") {
+			continue
+		}
+		switch f {
+		case "--staged", "-S":
+			staged = true
+		case "-q", "--quiet":
+		default:
+			return false
+		}
+	}
+	return staged
 }
 
 // aresForbiddenGit reports whether one segment is a git form Ares may not run.
@@ -241,7 +300,7 @@ func aresForbiddenGit(seg shellSegment, own bool) bool {
 	case "reset":
 		return gateAresResetHardRE.MatchString(rest) && !own
 	case "restore":
-		return !own
+		return !own && !aresRestoreIndexOnly(rest)
 	}
 	return true // clean
 }
@@ -250,14 +309,14 @@ func aresForbiddenGit(seg shellSegment, own bool) bool {
 // command is left to Claude Code's normal permission flow. cwd is the payload's
 // working directory; aresStaysInOwnWorktree decides whether a reset, a path
 // checkout or a restore may run.
-func aresBashGate(command, cwd string) (res editGateResult) {
+func aresBashGate(command, cwd, agentID string) (res editGateResult) {
 	defer func() {
 		if r := recover(); r != nil {
 			debugLog("edit-gate: ares shell rule panic: %v", r)
 			res = editGateResult{Decision: "deny", Reason: "The Ares shell check failed on this command. Split it into simpler commands."}
 		}
 	}()
-	own := aresStaysInOwnWorktree(command, cwd)
+	own := aresStaysInOwnWorktree(command, cwd, agentID)
 	for _, seg := range splitShellSegments(command) {
 		if gateHookBypassRE.MatchString(seg.masked) {
 			return editGateResult{Decision: "deny", Reason: aresHookBypassDenyReason}
@@ -357,7 +416,7 @@ func spawnedAgentGate(input preToolUseInput) editGateResult {
 		return editGateResult{}
 	}
 	if strings.Contains(strings.ToLower(input.AgentType), "ares") {
-		return aresBashGate(input.ToolInput.Command, input.Cwd)
+		return aresBashGate(input.ToolInput.Command, input.Cwd, input.AgentID)
 	}
 	return readOnlyChildGitGate(input)
 }

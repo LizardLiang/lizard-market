@@ -48,7 +48,7 @@ func TestAresOwnWorktreeFailClosed(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := aresBashGate(tc.cmd, tc.cwd)
+			got := aresBashGate(tc.cmd, tc.cwd, "")
 			if tc.deny && got.Decision != "deny" {
 				t.Errorf("decision %q, want deny", got.Decision)
 			}
@@ -280,7 +280,7 @@ func TestOdysseusClassifierNeverPanics(t *testing.T) {
 				}
 			}()
 			odysseusShellWriteKind(cmd)
-			aresBashGate(cmd, "C:/m/.claude/worktrees/agent-a1")
+			aresBashGate(cmd, "C:/m/.claude/worktrees/agent-a1", "")
 		}()
 	}
 }
@@ -295,7 +295,7 @@ func TestReachReviewFollowUps(t *testing.T) {
 	for _, c := range []string{
 		`git --namespace x -C C:/m reset --hard a`,
 	} {
-		if got := aresBashGate(c, agent); got.Decision != "deny" {
+		if got := aresBashGate(c, agent, ""); got.Decision != "deny" {
 			t.Errorf("%q: decision %q, want deny", c, got.Decision)
 		}
 	}
