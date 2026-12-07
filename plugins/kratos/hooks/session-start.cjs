@@ -356,7 +356,7 @@ function buildMemoryReport(data, ruleTotal, cwd, root) {
   }
   const more = total - (ruleTotal || 0) - shownFacts.length;
   if (more > 0) {
-    lines.push(`(+${more} more — \`kratos memory list --limit 50\` or \`--project "${toSlashes(cwd)}"\`)`);
+    lines.push(`(+${more} more — \`kratos memory list --limit 50\` or \`--project "${toSlashes(root)}"\`)`);
   }
   lines.push("");
   return lines.join("\n");
@@ -477,7 +477,7 @@ function formatMemoriesCompact(cwd, capture) {
     const data = JSON.parse(out);
     const total = typeof data.total === "number" ? data.total - countRules(capture) : null;
     if (total === null || total <= 0) return null;
-    return `Kratos: ${total} stored preferences unchanged — \`kratos memory list --limit 50\` or \`--project "${toSlashes(cwd)}"\` for the list`;
+    return `Kratos: ${total} stored preferences unchanged — \`kratos memory list --limit 50\` or \`--project "${toSlashes(resolveProjectRoot(cwd))}"\` for the list`;
   } catch (e) {
     return null;
   }
@@ -909,22 +909,26 @@ function main(payload) {
   if (specLine && compact && prevState.spec_delta_nag_shown) specLine = null;
 
   const handoffFile = `${toSlashes(stateDir())}/.Arena/handoff.md`;
-  const handoffNotice = `Kratos: handoff and environment lines cut by the hook cap — read ${handoffFile}`;
-  const remindNotice = `Kratos: spec-delta and plan-draft reminders cut by the hook cap — see ${toSlashes(stateDir())}/feature/*/spec-delta and ${toSlashes(stateDir())}/.Arena/tactical-plans`;
+  const handoffNotice = `Kratos: handoff lines cut by the hook cap — read ${handoffFile}`;
+  const envNotice = `Kratos: environment lines cut by the hook cap — read ## Environment in ${handoffFile}`;
+  const specNotice = `Kratos: spec-delta reminder cut by the hook cap — see ${toSlashes(stateDir())}/feature/*/spec-delta`;
+  const draftNotice = `Kratos: plan-draft reminder cut by the hook cap — see ${toSlashes(stateDir())}/.Arena/tactical-plans`;
   const handoffLine = compact ? formatHandoffHead(cwd) || formatHandoffNotice(cwd) : formatHandoffNotice(cwd);
   const envLine = compact ? formatEnvironmentFacts(cwd) : null;
   blocks.push({ text: handoffLine, rank: 2, notice: handoffNotice });
-  blocks.push({ text: envLine, rank: 1, notice: handoffNotice });
-  blocks.push({ text: specLine, rank: 3, notice: remindNotice });
-  blocks.push({ text: formatDraftPlans(cwd), rank: 3, notice: remindNotice });
+  blocks.push({ text: envLine, rank: 1, notice: envNotice });
+  blocks.push({ text: specLine, rank: 3, notice: specNotice });
+  blocks.push({ text: formatDraftPlans(cwd), rank: 3, notice: draftNotice });
   blocks.push({ text: formatLegacyHooksWarning() });
 
+  // 60 characters stay free for the "session started" line registerSession
+  // returns; the nag flag is set only when the spec-delta line survived the fit.
+  const fitted = fitBlocks(blocks, HOOK_OUTPUT_BUDGET - 60);
+  const specShown = Boolean(specLine) && fitted.includes(specLine);
   const startedLine = registerSession(sessionId, cwd, source, {
-    spec_delta_nag_shown: Boolean(specLine) || Boolean(prevState.spec_delta_nag_shown),
+    spec_delta_nag_shown: specShown || Boolean(prevState.spec_delta_nag_shown),
   });
-  if (startedLine) blocks.push({ text: startedLine });
-
-  console.log(fitBlocks(blocks, HOOK_OUTPUT_BUDGET));
+  console.log(startedLine ? `${fitted}\n${startedLine}` : fitted);
 
   // Copy last: resolveBinary() prefers the plugin-local binary, so nothing
   // above depends on the ~/.kratos/bin copy being fresh.
