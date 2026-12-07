@@ -145,3 +145,66 @@ func TestOdysseusMkdirPlanningDirsWeek1130(t *testing.T) {
 	}
 }
 
+// 4d: a report that changed no code needs no fail-then-pass evidence, and a
+// phase checkpoint that stopped before any change is a non-completion report.
+func TestAresEvidenceNoCodeWeek1130(t *testing.T) {
+	const evidenceMsg = "fail-then-pass"
+	noCode := "ARES COMPLETE\n\nTask list:\n1. [x] read the gate — done\nFiles created/modified: none\n" +
+		"LANDED-NOT-APPLICABLE: no files changed\nNot run: none\nReach: not applicable — no code changed\n"
+	withCode := "ARES COMPLETE\n\nTask list:\n1. [x] fix — done\nFiles created/modified: src/handler.go\n" +
+		"Landed: feat/x@bf8b5ad\nNot run: none\nReach: none beyond the request\n"
+	cases := []struct {
+		name, report string
+		wantEvidence bool
+	}{
+		{"no code, landed waiver, reach not applicable", noCode, false},
+		{"no code with markdown reach", strings.Replace(noCode, "Reach: not", "**Reach:** not", 1), false},
+		{"code changed, no evidence", withCode, true},
+		{"code changed, reach not applicable but real landed hash", strings.Replace(strings.Replace(withCode, "none beyond the request", "not applicable — no code changed", 1), "x", "x", 1), true},
+		{"code changed, evidence present", withCode + "Evidence: item — RED: fails → GREEN: passes\n", false},
+		{"no code but a code reach line", strings.Replace(noCode, "not applicable — no code changed", "h.go X — reached by Y → test", 1), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := subagentStopInput{AgentType: "ares", Cwd: t.TempDir()}
+			got := strings.Contains(reachFailureText(aresReachGateFailures(tc.report, in)), evidenceMsg)
+			if got != tc.wantEvidence {
+				t.Fatalf("evidence failure = %v, want %v", got, tc.wantEvidence)
+			}
+		})
+	}
+}
+
+func TestAresBlockedCheckpointNonCompletionWeek1130(t *testing.T) {
+	body := "\nTask list:\n1. [ ] phase 4 — not run\nFiles created/modified: none\nLANDED-NOT-APPLICABLE: no edits\nReach: not applicable — no code changed\n"
+	yes := []string{
+		"ARES PHASE CHECKPOINT (BLOCKED, phase 4 not run)" + body,
+		"**ARES PHASE CHECKPOINT (BLOCKED, phase 4 not run)**" + body,
+		"\n\n  ares phase checkpoint (blocked: tool missing)" + body,
+		"## ARES PHASE CHECKPOINT (BLOCKED)" + body,
+	}
+	for _, r := range yes[:3] {
+		if !isNonCompletionReport(r) {
+			t.Errorf("%q: want non-completion", r[:40])
+		}
+	}
+	no := []string{
+		"ARES PHASE CHECKPOINT\n\nPhase 4 of 5 complete." + body,
+		"ARES PHASE CHECKPOINT\n\nNote: (BLOCKED) earlier" + body,
+		"ARES COMPLETE\n\nARES PHASE CHECKPOINT (BLOCKED, phase 4 not run)" + body,
+		yes[3],
+	}
+	for _, r := range no {
+		if isNonCompletionReport(r) {
+			t.Errorf("%q: want completion report", r[:40])
+		}
+	}
+	in := subagentStopInput{AgentType: "ares", Cwd: t.TempDir()}
+	if f := aresReportFailures(yes[0], in); len(f) != 0 {
+		t.Errorf("blocked checkpoint failures = %v, want none", f)
+	}
+	normal := "ARES PHASE CHECKPOINT\n\nPhase 4 of 5 complete.\nTask list:\n1. [x] step\nFiles created/modified: src/a.go\nLanded: feat/x@bf8b5ad\nReach: none beyond the request\n"
+	if f := aresReportFailures(normal, in); len(f) == 0 {
+		t.Errorf("normal checkpoint with no evidence must still fail")
+	}
+}

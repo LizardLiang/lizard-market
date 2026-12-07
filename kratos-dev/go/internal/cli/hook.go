@@ -1269,6 +1269,12 @@ var taskListHeadingRE = regexp.MustCompile(`(?i)##\s*(tasks|todo|plan)`)
 // these phrases later in its body does not match.
 var nonCompletionReportMarkerRE = regexp.MustCompile(`(?i)^(ares needs |hephaestus needs )`)
 
+// blockedCheckpointMarkerRE matches the opening line of a phase checkpoint the
+// agent stopped before any change because a tool or input was missing:
+// `ARES PHASE CHECKPOINT (BLOCKED, phase 4 not run)`, optionally in markdown
+// emphasis. A normal `ARES PHASE CHECKPOINT` does not match.
+var blockedCheckpointMarkerRE = regexp.MustCompile(`(?i)^[*_\s]*ares phase checkpoint[*_\s]*\(blocked\b`)
+
 // isNonCompletionReport reports whether report opens with a no-work-done
 // stop marker rather than a completion report. The marker must be the first
 // non-blank line — the agent's own templates (agents/ares.md, ARES NEEDS
@@ -1284,7 +1290,7 @@ func isNonCompletionReport(report string) bool {
 		if trimmed == "" {
 			continue
 		}
-		return nonCompletionReportMarkerRE.MatchString(trimmed)
+		return nonCompletionReportMarkerRE.MatchString(trimmed) || blockedCheckpointMarkerRE.MatchString(trimmed)
 	}
 	return false
 }
