@@ -357,8 +357,8 @@ func aresBashGate(command, cwd, agentID string) editGateResult {
 }
 
 // aresBashGateWith is aresBashGate with a lookup for the worktree the agent's
-// own prompt names. The lookup reads a transcript, so it runs once and only
-// when a git form is denied for lack of an own worktree.
+// own prompt names. The lookup reads a transcript, so it runs at most once, and
+// only when a git form is denied while no own worktree is known.
 func aresBashGateWith(command, cwd, agentID string, missionRoot func() string) (res editGateResult) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -429,9 +429,9 @@ func gateFirstUserText(head string) string {
 
 // aresMissionWorktree returns the normalized root of the worktree the agent's
 // own first prompt names on its `WORKTREE:` line, or "". The directory must
-// exist, be absolute and literal, and be a linked worktree (its `.git` is a
-// file), never the main checkout of its repository, so a mission that names the
-// main checkout gains nothing. An unreadable transcript, a missing line or any
+// exist, be absolute and literal, hold a `.git` file (not a directory) and have
+// a main root elsewhere, so a mission that names the main checkout or one of its
+// subdirectories gains nothing. An unreadable transcript, a missing line or any
 // failed test returns "": the git forms stay denied.
 func aresMissionWorktree(input preToolUseInput) string {
 	prompt := gateFirstUserText(gateReadTranscriptHead(spawnedTranscriptPath(input)))

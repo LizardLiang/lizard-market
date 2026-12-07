@@ -779,6 +779,7 @@ func odysseusGate(input preToolUseInput, ledger map[string]any) editGateResult {
 		// classification closes the hole a PowerShell-only matcher left:
 		// hooks.json used to gate Bash but not PowerShell, so those verbs ran
 		// ungated.
+		odysseusShellRoot = cwd
 		return odysseusShellDecision(input.ToolInput.Command)
 	}
 	return editGateResult{}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -291,5 +292,32 @@ func TestAresMissionWorktreeWeek1130(t *testing.T) {
 				t.Errorf("want allow, got %q (%s)", got.Decision, got.Reason)
 			}
 		})
+	}
+}
+
+// A mkdir target outside the session root stays denied although its path has
+// the shape of a planning folder.
+func TestOdysseusMkdirOutsideRootWeek1130(t *testing.T) {
+	long, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.ToSlash(long)
+	decide := func(target string) string {
+		var in preToolUseInput
+		raw := payloadJSON(map[string]any{
+			"agent_type": "kratos:odysseus", "tool_name": "Bash", "cwd": root,
+			"tool_input": map[string]any{"command": "mkdir -p " + target},
+		})
+		if err := json.Unmarshal([]byte(raw), &in); err != nil {
+			t.Fatal(err)
+		}
+		return editGateDecision(in, nil).Decision
+	}
+	if got := decide(root + "/.claude/feature/s/spec-delta"); got != "" {
+		t.Errorf("inside root: %q", got)
+	}
+	if got := decide(root + "-other/.claude/feature/s/spec-delta"); got != "deny" {
+		t.Errorf("outside root: %q", got)
 	}
 }

@@ -735,6 +735,11 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 	return false
 }
 
+// odysseusShellRoot is the containment root of the plan-mode shell call being
+// classified, set by odysseusGate before the classifier runs. An empty root
+// leaves an absolute mkdir target unanchored, as for a Write with no cwd.
+var odysseusShellRoot string
+
 // mkdirPlanningOnly reports a mkdir whose every target is a directory the
 // plan-mode Write allowlist covers (isPlanningDirPath). The only flags allowed
 // are -p, -v and --parents; a variable, glob, brace, tilde or substitution in a
@@ -749,7 +754,7 @@ func mkdirPlanningOnly(args []string) bool {
 			return false
 		case strings.ContainsAny(a, "$*?[]{}~`;<>&|()!#"):
 			return false
-		case !isPlanningDirPath(a, ""):
+		case !isPlanningDirPath(a, odysseusShellRoot):
 			return false
 		default:
 			targets++
