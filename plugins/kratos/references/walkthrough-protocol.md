@@ -49,7 +49,7 @@ A request to test, verify, or compare with the prototype is a test run. You driv
 - **Sample only a large list that comes from the database** (hundreds of rows). Test 3 to 5 rows of it and use the time on the other fields. "i think this test is meaning less" (2026-11-19).
 - **Write the result and the evidence in the list after every step.** A row is ✓ or ✗. "not observed" and "out of scope" are not results. "too many things are not verified, verify those" (2026-11-17).
 - **Do not end the turn between rows.** End the turn in two cases only. In the first case, every row has a result. In the second case, one row needs the user, for example a sign-in or a decision only the user can make. Then name the row and the one thing you need. Say which rows you continue with after it. "what are you waiting for , keep testing" (2026-11-18). "there are still lots of failed items, why are we stopping" (2026-11-18).
-- **A defect does not stop the run.** Open a ticket, spawn one Ares in a worktree for it, and continue with the next row. Test the row again after the fix lands. After the last fix lands, run the list again from the first row.
+- **A defect does not stop the run.** Open a ticket, spawn one Ares in a worktree for it, and continue with the next row. After a fix lands, test only the rows that failed and the rows the fix touches. Run the whole list from the first row one time: after the last fix lands and before the merge. A full run after every fix round repeats rows that no fix changed.
 - **A background Ares is not a reason to wait.** Continue with rows the fix does not touch. When no such row is left, show the agent's status and the files it changed so far. "what took you so long" (2026-11-20).
 
 **At the end:**
