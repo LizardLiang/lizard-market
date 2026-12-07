@@ -52,6 +52,14 @@ func aresLandedGateFailure(report, cwd string) string {
 			return fmt.Sprintf("Landed: location %q is not an absolute path — write `(repo <abs-path>)`", loc)
 		}
 		if st, err := os.Stat(loc); err != nil || !st.IsDir() {
+			if head, _, found := strings.Cut(loc, ";"); found {
+				head = strings.Trim(strings.TrimSpace(head), "`\"'")
+				if st, err := os.Stat(head); err == nil && st.IsDir() && landedAbsPathRE.MatchString(head) {
+					loc = head
+				}
+			}
+		}
+		if st, err := os.Stat(loc); err != nil || !st.IsDir() {
 			return fmt.Sprintf("Landed: location %s is not a directory — write `(repo <abs-path>)` of the repository the commit landed in", loc)
 		}
 		repo = loc
