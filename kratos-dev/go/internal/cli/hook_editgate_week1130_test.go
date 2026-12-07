@@ -161,7 +161,7 @@ func TestAresEvidenceNoCodeWeek1130(t *testing.T) {
 		{"no code, landed waiver, reach not applicable", noCode, false},
 		{"no code with markdown reach", strings.Replace(noCode, "Reach: not", "**Reach:** not", 1), false},
 		{"code changed, no evidence", withCode, true},
-		{"code changed, reach not applicable but real landed hash", strings.Replace(strings.Replace(withCode, "none beyond the request", "not applicable — no code changed", 1), "x", "x", 1), true},
+		{"code changed, reach not applicable but real landed hash", strings.Replace(withCode, "none beyond the request", "not applicable — no code changed", 1), true},
 		{"code changed, evidence present", withCode + "Evidence: item — RED: fails → GREEN: passes\n", false},
 		{"no code but a code reach line", strings.Replace(noCode, "not applicable — no code changed", "h.go X — reached by Y → test", 1), true},
 	}
