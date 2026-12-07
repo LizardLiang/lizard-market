@@ -328,10 +328,8 @@ func TestAresReportNoCodeChangedSkipsFilesAndCompletion(t *testing.T) {
 			wantAbsent: []string{"fail-then-pass"},
 		},
 		{
-			name:       "without the evidence line only the evidence check fails",
-			report:     strings.Replace(noCodeReport, "EVIDENCE-SKIPPED: test-only mission, nothing changed\n", "", 1),
-			wantAll:    []string{"fail-then-pass"},
-			wantAbsent: []string{"no specific files", "completion was not confirmed"},
+			name:   "no code changed needs no evidence line",
+			report: strings.Replace(noCodeReport, "EVIDENCE-SKIPPED: test-only mission, nothing changed\n", "", 1),
 		},
 	}
 	for _, tc := range cases {

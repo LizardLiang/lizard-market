@@ -140,7 +140,7 @@ func aresReachGateFailures(report string, input subagentStopInput) []string {
 		failures = append(failures, "no `Reach: <entry point> — reached by <callers/inputs/states the request did not name> → <test | fix | NEEDS DESIGN>` line (or `Reach: none beyond the request`, or `Reach: not applicable — no code changed`) — run the Reach Review on `git diff <start>..HEAD` and report one line per changed entry point")
 	}
 
-	noCodeChanged := allNotApplicable && landedWaiverRE.MatchString(report)
+	noCodeChanged := allNotApplicable && landedWaiverRE.MatchString(report) && !reportNamesFiles(report)
 	if !noCodeChanged && !evidenceWaiverRE.MatchString(report) && (!redWordRE.MatchString(report) || !greenWordRE.MatchString(report)) {
 		failures = append(failures, "no fail-then-pass evidence — report RED (the check failing before your change) and GREEN (passing after) for each testable item, or `EVIDENCE-SKIPPED: <reason>` / `TESTS-NOT-APPLICABLE: <reason>`")
 	}
