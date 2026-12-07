@@ -671,6 +671,9 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 	if (head == "export" || head == "set" || head == "declare" || head == "setenv") && leadingAssignmentHijacks(strings.Join(args, " ")) {
 		return true
 	}
+	if head == "mkdir" {
+		return !mkdirPlanningOnly(args)
+	}
 	if gateWriteMutatorHeads[head] {
 		return true
 	}
@@ -730,6 +733,29 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 		return toolWrites(head, verbs, args)
 	}
 	return false
+}
+
+// mkdirPlanningOnly reports a mkdir whose every target is a directory the
+// plan-mode Write allowlist covers (isPlanningDirPath). The only flags allowed
+// are -p, -v and --parents; a variable, glob, brace, tilde or substitution in a
+// target, or no target at all, is not.
+func mkdirPlanningOnly(args []string) bool {
+	targets := 0
+	for _, a := range args {
+		switch {
+		case a == "":
+		case a == "--parents" || a == "-p" || a == "-v" || a == "-pv" || a == "-vp":
+		case strings.HasPrefix(a, "-"):
+			return false
+		case strings.ContainsAny(a, "$*?[]{}~`;<>&|()!#"):
+			return false
+		case !isPlanningDirPath(a, ""):
+			return false
+		default:
+			targets++
+		}
+	}
+	return targets > 0
 }
 
 func operands(args []string) []string {

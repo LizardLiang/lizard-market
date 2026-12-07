@@ -969,6 +969,19 @@ func isPlanningArtifactPath(filePath, root string) bool {
 	return isTacticalPlanPath(filePath, root) || isSpecDeltaGatePath(filePath, root) || isFlowShardPath(filePath, root)
 }
 
+// isPlanningDirPath reports a directory the Write allowlist already covers: a
+// plan folder, a flow folder, a spec-delta folder, or the feature folder that
+// holds one. Each is tested by asking isPlanningArtifactPath about a file
+// inside it, so the path rules stay in one place. A path that leaves its
+// starting point (`..`) is never covered.
+func isPlanningDirPath(dir, root string) bool {
+	n := gateCleanPath(dir)
+	if n == "" || n == "." || n == ".." || strings.HasPrefix(n, "../") {
+		return false
+	}
+	return isPlanningArtifactPath(n+"/probe.md", root) || isPlanningArtifactPath(n+"/spec-delta/probe.md", root)
+}
+
 // isSpecDeltaGatePath allows .claude/feature/<slug>/spec-delta/<capability>.md
 // only — the rest of the feature dir (prd.md, status.json, tech-spec.md) is
 // still denied.

@@ -95,3 +95,53 @@ func TestOdysseusQuotedAlternationWeek1130(t *testing.T) {
 	}
 }
 
+// 4c: plan mode may create the folders its Write allowlist already covers.
+func TestOdysseusMkdirPlanningDirsWeek1130(t *testing.T) {
+	legit := []string{
+		`mkdir -p D:/repo/.claude/feature/2026-12-07-some-slug/spec-delta`,
+		`mkdir -p D:/repo/.claude/feature/2026-12-07-some-slug/spec-delta 2>&1; echo ok`,
+		`mkdir -p D:\repo\.claude\feature\2026-12-07-some-slug\spec-delta`,
+		`mkdir -p .claude/feature/2026-12-07-some-slug/spec-delta`,
+		`mkdir .claude/feature/2026-12-07-some-slug`,
+		`mkdir -p "D:/repo/.claude/feature/s/spec-delta"`,
+		`mkdir -p .claude/.Arena/tactical-plans`,
+		`mkdir -p .claude/.Arena/flows`,
+		`mkdir -p .claude/.Arena/flows .claude/.Arena/tactical-plans`,
+	}
+	for _, cmd := range legit {
+		t.Run("allow/"+strings.ReplaceAll(cmd, "/", "_"), func(t *testing.T) {
+			if got := odysseusBashDecision(cmd); got.Decision != "" {
+				t.Errorf("%q: decision = %q (%s), want none", cmd, got.Decision, got.Reason)
+			}
+		})
+	}
+	deny := []string{
+		`mkdir -p D:/repo/src/new`,
+		`mkdir -p .claude/.Arena`,
+		`mkdir -p .claude/feature`,
+		`mkdir -p .claude/feature/s/other`,
+		`mkdir -p .claude/feature/s/spec-delta/sub`,
+		`mkdir -p .claude/.Arena/flows/sub`,
+		`mkdir -p .claude/.Arena/flows src/new`,
+		`mkdir -p .claude/feature/$SLUG/spec-delta`,
+		`mkdir -p .claude/feature/*/spec-delta`,
+		`mkdir -p .claude/feature/{a,b}/spec-delta`,
+		`mkdir -p ../.claude/feature/s/spec-delta`,
+		`mkdir -p .claude/feature/s/../../../src/spec-delta`,
+		`mkdir -m 777 .claude/feature/s/spec-delta`,
+		`mkdir -p .claude/feature/s/spec-delta > out.txt`,
+		`mkdir -p .claude/feature/s/spec-delta; rm -rf build`,
+		`mkdir -p`,
+		`mkdir`,
+		`mkdir -p .claude/feature/s/spec-delta && touch x`,
+		`mkdir -p $(echo src)`,
+	}
+	for _, cmd := range deny {
+		t.Run("deny/"+strings.ReplaceAll(cmd, "/", "_"), func(t *testing.T) {
+			if got := odysseusBashDecision(cmd); got.Decision != "deny" {
+				t.Errorf("%q: decision = %q, want deny", cmd, got.Decision)
+			}
+		})
+	}
+}
+
