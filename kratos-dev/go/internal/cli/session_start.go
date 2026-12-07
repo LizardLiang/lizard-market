@@ -50,8 +50,8 @@ func projectRootInfo(project string) (string, bool) {
 	return normalizeProjectPath(root), fromGit
 }
 
-// gitProbeTimeout bounds each git call of resolveGitRoot. Two calls run in
-// the worst case, and a cold start of git on Windows is slow.
+// gitProbeTimeout bounds one git call of resolveGitRoot. Two calls run in the
+// worst case, and a cold start of git on Windows is slow.
 const gitProbeTimeout = 2 * time.Second
 
 // gitPathOutput accepts one absolute path from git output. A git older than
@@ -75,12 +75,15 @@ func resolveGitRoot(dir string) (string, bool) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return dir, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), gitProbeTimeout)
-	defer cancel()
+	run := func(args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), gitProbeTimeout)
+		defer cancel()
+		return exec.CommandContext(ctx, "git", append([]string{"-C", dir, "rev-parse"}, args...)...).Output()
+	}
 	// The git common dir of a main checkout and of its linked worktrees is the
 	// main checkout's .git; its parent is the root. A submodule's common dir is
 	// not named .git, so it falls through to the toplevel.
-	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output(); err == nil {
+	if out, err := run("--path-format=absolute", "--git-common-dir"); err == nil {
 		if p, ok := gitPathOutput(out); ok {
 			common := filepath.Clean(filepath.FromSlash(p))
 			if filepath.Base(common) == ".git" {
@@ -88,7 +91,7 @@ func resolveGitRoot(dir string) (string, bool) {
 			}
 		}
 	}
-	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err == nil {
+	if out, err := run("--show-toplevel"); err == nil {
 		if top, ok := gitPathOutput(out); ok {
 			return filepath.FromSlash(top), true
 		}

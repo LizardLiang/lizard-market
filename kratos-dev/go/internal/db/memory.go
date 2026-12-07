@@ -24,6 +24,7 @@ type MemoryListOpts struct {
 	Project  string // exact match on the project column; "" means no filter
 	// ProjectUnder also matches rows stored under Project + "/": facts saved
 	// from a subfolder or a worktree path before the writer stored git roots.
+	// A row inside a nested repository of Project is included.
 	ProjectUnder bool
 	SinceMs      int64 // created_at >= SinceMs when > 0
 	Limit        int   // > 0 caps the result (newest first)
