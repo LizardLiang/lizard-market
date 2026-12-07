@@ -23,10 +23,12 @@
  * reusing the 1500 ms memory-list budget. Every kratos call uses spawnSync with an argv array — payload text
  * never reaches a shell.
  *
- * Three commands run at SessionStart. The main mode prints the output constraint,
- * binary path, stored facts and pointers. `--part extras` prints only the
- * inline god's lessons and protocol after a compaction. `--part rules` prints
- * every standing rule on every source, compact included. Each runs as its own
+ * Four commands run at SessionStart. The main mode prints the output constraint,
+ * binary path, stored facts and pointers, fitted to the output cap. `--part extras`
+ * prints only the inline god's lessons and protocol after a compaction.
+ * `--part rules` prints the global standing rules and `--part rules-project`
+ * this project's rules (the git root of the cwd, and every path under it), on
+ * every source, compact included. Each runs as its own
  * hook command, so each has its own output: Claude Code caps one hook output
  * at 10,000 characters and injects a 2,000-character preview beyond that.
  */
@@ -45,7 +47,7 @@ const {
   sweepStaleBinaries,
   compareVersions,
 } = require("./kratos-bin.cjs");
-const { HOOK_OUTPUT_BUDGET, fitToBudget } = require("./hook-budget.cjs");
+const { HOOK_OUTPUT_BUDGET, fitToBudget, fitBlocks } = require("./hook-budget.cjs");
 
 // Global paths
 const KRATOS_HOME = path.join(os.homedir(), ".kratos");
@@ -55,7 +57,7 @@ const LEGACY_SESSION_FILE = path.join(KRATOS_HOME, "active-session.json");
 const SESSION_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const REMINDER_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MAX_MEMORIES = 12;
-const RULES_BUDGET = HOOK_OUTPUT_BUDGET; // the `--part rules` hook prints every standing rule within this many characters
+const RULES_BUDGET = HOOK_OUTPUT_BUDGET; // each rules hook (`--part rules`, `--part rules-project`) prints its rules within this many characters
 const SCOPED_CAP = 4; // project-scoped facts capped so a global preference always gets a slot
 
 // Rank a global fact's category so a preference always outranks a weak-spot,
@@ -116,6 +118,7 @@ const MEMORY_LIST_TIMEOUT_MS = 1500;
 // serial sum over the hook's 10000 ms limit.
 const SHORT_CALL_TIMEOUT_MS = 600;
 const INIT_TIMEOUT_MS = 2000;
+const GIT_TIMEOUT_MS = 500;
 const SESSION_START_TIMEOUT_MS = 800;
 // Runs in the `--part extras` hook on source "compact" only; that hook has its
 // own 10 s budget and the extras print in about 200 ms.
@@ -256,6 +259,51 @@ function normalizeProject(p) {
   return out;
 }
 
+// True when a stored project path is this project's root or lies under it.
+function projectMatches(stored, root) {
+  const s = normalizeProject(stored);
+  const r = normalizeProject(root);
+  return s === r || (r !== "" && s.startsWith(r + "/"));
+}
+
+// Runs git with an argv array in `dir`; stdout, or null on any failure.
+function gitOut(dir, args) {
+  try {
+    const r = spawnSync("git", ["-C", dir, ...args], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: GIT_TIMEOUT_MS,
+    });
+    if (r.error || r.status !== 0 || !r.stdout) return null;
+    return r.stdout.trim() || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// The main checkout root of the repository holding `cwd`: a linked worktree
+// maps to the checkout that owns it, a subfolder to the repo root. The git
+// common dir of every worktree is the main checkout's `.git`, whose parent is
+// the root; a common dir not named `.git` (a submodule) falls back to the
+// toplevel. Outside a repository, or when git fails, returns `cwd` itself.
+// `git` is injectable so a test can feed fixed output.
+function resolveProjectRoot(cwd, git) {
+  git = git || ((args) => gitOut(cwd, args));
+  try {
+    if (!git) return cwd;
+    const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if (common) {
+      const c = toSlashes(common).replace(/\/+$/, "");
+      if (c.endsWith("/.git")) return c.slice(0, -"/.git".length);
+    }
+    const top = git(["rev-parse", "--show-toplevel"]);
+    if (top) return toSlashes(top);
+  } catch (e) {
+    // fall through to the cwd
+  }
+  return cwd;
+}
+
 // Ranks stored memories for THIS project into tiers: up to SCOPED_CAP
 // project-scoped facts, then global preferences / habits / weak spots, then
 // global context; a bucket's unused slots pass to the next one. Standing rules
@@ -265,11 +313,11 @@ function normalizeProject(p) {
 // block, or null when there is nothing to show. Pulled out of formatMemories
 // so a test can call it directly with fixture data instead of a real kratos
 // binary and DB.
-function buildMemoryReport(data, ruleTotal, cwd) {
+function buildMemoryReport(data, ruleTotal, cwd, root) {
   const memories = (data && data.memories) || [];
   if (memories.length === 0) return null;
   const total = data && typeof data.total === "number" ? data.total : memories.length;
-  const here = normalizeProject(cwd);
+  root = root || cwd;
 
   const scoped = [];
   const globalPrefs = [];
@@ -277,7 +325,7 @@ function buildMemoryReport(data, ruleTotal, cwd) {
   for (const m of memories) {
     if (m.category === "rule") continue; // shown by the `--part rules` hook only, never twice
     if (m.project) {
-      if (normalizeProject(m.project) === here) scoped.push(m);
+      if (projectMatches(m.project, root)) scoped.push(m);
       continue;
     }
     if (m.category === "context") globalContext.push(m);
@@ -314,28 +362,31 @@ function buildMemoryReport(data, ruleTotal, cwd) {
   return lines.join("\n");
 }
 
-// Every standing rule that applies to THIS project: this project's rules
-// first, then global ones, never another project's. `ruleMemories` arrives
+// Standing rules for one scope: "global" (no project), "project" (this
+// project's root or a path under it), or "all" (project rules first, then
+// global ones; never another project's). The two hooks use "global" and
+// "project", so each has its own character budget. `ruleMemories` arrives
 // newest first and keeps that order inside each group. Whole lines are cut
 // from the end when the block would pass `budget` characters, and one line
 // says how many were left out. Returns null when no rule applies.
-function buildRulesReport(ruleMemories, cwd, budget) {
+function buildRulesReport(ruleMemories, cwd, budget, scope, root) {
   budget = budget || RULES_BUDGET;
-  const here = normalizeProject(cwd);
+  scope = scope || "all";
+  root = root || cwd;
   const mine = [];
   const global = [];
   for (const m of ruleMemories || []) {
     if (!m || typeof m.text !== "string") continue;
     if (m.project) {
-      if (normalizeProject(m.project) === here) mine.push(m);
+      if (projectMatches(m.project, root)) mine.push(m);
     } else {
       global.push(m);
     }
   }
-  const rules = [...mine, ...global];
+  const rules = scope === "global" ? global : scope === "project" ? mine : [...mine, ...global];
   if (rules.length === 0) return null;
 
-  const header = "## Standing rules";
+  const header = scope === "project" ? "## Standing rules for this project" : "## Standing rules";
   const footer = (n) => `(+${n} rules not shown — \`kratos memory list --category rule\`)`;
   const lines = rules.map((m) => `- ${m.text} [rule]`);
   // console.log adds one newline to the joined block.
@@ -378,7 +429,7 @@ function formatMemories(cwd, capture) {
   }
 
   try {
-    return buildMemoryReport(data, countRules(capture), cwd);
+    return buildMemoryReport(data, countRules(capture), cwd, resolveProjectRoot(cwd));
   } catch (e) {
     return null;
   }
@@ -396,16 +447,16 @@ function countRules(capture) {
   }
 }
 
-// `--part rules` body: every standing rule, one capture of the whole rule
-// category. An older binary that rejects a flag, or any failed call, prints
-// nothing.
-function formatRules(cwd, capture) {
+// `--part rules` / `--part rules-project` body: one scope of the standing
+// rules, one capture of the whole rule category. An older binary that rejects
+// a flag, or any failed call, prints nothing.
+function formatRules(cwd, capture, scope) {
   capture = capture || runKratosCapture;
   try {
     const { out } = capture(["memory", "list", "--category", "rule", "--limit", "0"], MEMORY_LIST_TIMEOUT_MS);
     if (!out) return null;
     const data = JSON.parse(out);
-    return buildRulesReport(data.memories || [], cwd, RULES_BUDGET);
+    return buildRulesReport(data.memories || [], cwd, RULES_BUDGET, scope, scope === "global" ? cwd : resolveProjectRoot(cwd));
   } catch (e) {
     return null;
   }
@@ -718,8 +769,8 @@ function writeStateFile(stateFile, state) {
 // per-session state file other hooks read. extra holds fields this hook owns
 // (spec_delta_nag_shown) and is merged over the previous state.
 function registerSession(sessionId, cwd, source, extra) {
-  if (!sessionId) return;
-  if (!initDb()) return;
+  if (!sessionId) return null;
+  if (!initDb()) return null;
 
   const raw = runKratos(["session", "start", cwd, "--session-id", sessionId], SESSION_START_TIMEOUT_MS);
   let created = false;
@@ -767,8 +818,9 @@ function registerSession(sessionId, cwd, source, extra) {
   });
 
   if (created && (source === "startup" || source === "clear" || !source)) {
-    console.log(`Kratos: session ${sessionId.slice(0, 8)} started`);
+    return `Kratos: session ${sessionId.slice(0, 8)} started`;
   }
+  return null;
 }
 
 // After /compact, Claude Code re-attaches an invoked skill cut at 20,000
@@ -792,11 +844,12 @@ function formatInlineGodExtras(sessionId, source) {
   }
 }
 
-// `--part rules` mode: every standing rule that applies to the project, on
-// every source. Prints nothing when no rule applies or the call fails.
-function mainRules(payload) {
+// `--part rules` (global rules) and `--part rules-project` (this project's
+// rules) modes, on every source. Prints nothing when no rule applies or the
+// call fails.
+function mainRules(payload, scope) {
   const cwd = (payload && payload.cwd) || process.cwd();
-  const rules = formatRules(cwd);
+  const rules = formatRules(cwd, undefined, scope);
   if (rules) console.log(rules);
 }
 
@@ -829,22 +882,24 @@ function main(payload) {
   }
   pruneSessionFiles();
 
+  // The whole default part prints through fitBlocks: one hook stdout over
+  // 10,000 characters is cut to a 2,000-character preview, which loses the
+  // output constraint first. Rank 1 is cut first, then 2, then 3; a cut block
+  // leaves one line naming the file to read.
+  const blocks = [];
   // Always inject the output constraint, regardless of session source.
-  console.log(OUTPUT_CONSTRAINT);
-
-  for (const line of formatStateDirNotices(cwd, process.env.CLAUDE_PLUGIN_ROOT || path.join(__dirname, ".."))) console.log(line);
+  blocks.push({ text: OUTPUT_CONSTRAINT });
+  for (const line of formatStateDirNotices(cwd, process.env.CLAUDE_PLUGIN_ROOT || path.join(__dirname, ".."))) blocks.push({ text: line });
 
   const kratosBin = findKratosBinary();
   if (kratosBin) {
-    console.log(`KRATOS_BIN: ${kratosBin}`);
+    blocks.push({ text: `KRATOS_BIN: ${kratosBin}` });
     const mismatch = formatVersionMismatch(kratosBin, refreshing);
-    if (mismatch) console.log(mismatch);
+    if (mismatch) blocks.push({ text: mismatch });
   }
   const compact = source === "compact";
   const memoriesMsg = compact ? formatMemoriesCompact(cwd) : formatMemories(cwd);
-  if (memoriesMsg) {
-    console.log(memoriesMsg);
-  }
+  if (memoriesMsg) blocks.push({ text: memoriesMsg });
 
   // The spec-delta reminder prints once per session: on 2026-10-22 → 28 the
   // same "18 un-archived spec delta(s)" line arrived at all 18 compactions and
@@ -853,15 +908,23 @@ function main(payload) {
   let specLine = formatPendingSpecDeltas(cwd);
   if (specLine && compact && prevState.spec_delta_nag_shown) specLine = null;
 
+  const handoffFile = `${toSlashes(stateDir())}/.Arena/handoff.md`;
+  const handoffNotice = `Kratos: handoff and environment lines cut by the hook cap — read ${handoffFile}`;
+  const remindNotice = `Kratos: spec-delta and plan-draft reminders cut by the hook cap — see ${toSlashes(stateDir())}/feature/*/spec-delta and ${toSlashes(stateDir())}/.Arena/tactical-plans`;
   const handoffLine = compact ? formatHandoffHead(cwd) || formatHandoffNotice(cwd) : formatHandoffNotice(cwd);
   const envLine = compact ? formatEnvironmentFacts(cwd) : null;
-  for (const line of [handoffLine, envLine, specLine, formatDraftPlans(cwd), formatLegacyHooksWarning()]) {
-    if (line) console.log(line);
-  }
+  blocks.push({ text: handoffLine, rank: 2, notice: handoffNotice });
+  blocks.push({ text: envLine, rank: 1, notice: handoffNotice });
+  blocks.push({ text: specLine, rank: 3, notice: remindNotice });
+  blocks.push({ text: formatDraftPlans(cwd), rank: 3, notice: remindNotice });
+  blocks.push({ text: formatLegacyHooksWarning() });
 
-  registerSession(sessionId, cwd, source, {
+  const startedLine = registerSession(sessionId, cwd, source, {
     spec_delta_nag_shown: Boolean(specLine) || Boolean(prevState.spec_delta_nag_shown),
   });
+  if (startedLine) blocks.push({ text: startedLine });
+
+  console.log(fitBlocks(blocks, HOOK_OUTPUT_BUDGET));
 
   // Copy last: resolveBinary() prefers the plugin-local binary, so nothing
   // above depends on the ~/.kratos/bin copy being fresh.
@@ -897,7 +960,8 @@ if (require.main === module) {
     const partIdx = process.argv.indexOf("--part");
     const part = partIdx >= 0 ? process.argv[partIdx + 1] : "";
     if (part === "extras") mainExtras(payload);
-    else if (part === "rules") mainRules(payload);
+    else if (part === "rules") mainRules(payload, "global");
+    else if (part === "rules-project") mainRules(payload, "project");
     else main(payload);
   };
   process.stdin.setEncoding("utf-8");
@@ -906,5 +970,5 @@ if (require.main === module) {
   process.stdin.on("error", finish);
   setTimeout(finish, 300).unref();
 } else {
-  module.exports = { buildMemoryReport, buildRulesReport, formatRules, formatMemories, formatMemoriesCompact, normalizeProject, formatStateDirNotices, formatVersionMismatchFor };
+  module.exports = { buildMemoryReport, buildRulesReport, resolveProjectRoot, projectMatches, formatRules, formatMemories, formatMemoriesCompact, normalizeProject, formatStateDirNotices, formatVersionMismatchFor };
 }

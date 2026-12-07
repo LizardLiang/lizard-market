@@ -406,7 +406,7 @@ func TestSessionStartRulesPartOnEverySource(t *testing.T) {
 	seedRuleMemory(t, bin, home, "global rule alpha", "")
 	seedRuleMemory(t, bin, home, "global rule beta", "")
 	seedRuleMemory(t, bin, home, "this project rule gamma", cwd)
-	seedRuleMemory(t, bin, home, "other project rule delta", filepath.Join(cwd, "elsewhere"))
+	seedRuleMemory(t, bin, home, "other project rule delta", cwd+"-sibling")
 
 	run := func(source string, args ...string) string {
 		payload, _ := json.Marshal(map[string]any{"session_id": "sess-r", "source": source, "cwd": cwd})
@@ -422,14 +422,15 @@ func TestSessionStartRulesPartOnEverySource(t *testing.T) {
 
 	for _, source := range []string{"startup", "resume", "clear", "compact"} {
 		got := run(source, "--part", "rules")
-		if n := strings.Count(got, "[rule]"); n != 3 {
-			t.Errorf("%s: expected 3 rules, got %d in:\n%s", source, n, got)
+		if n := strings.Count(got, "[rule]"); n != 2 {
+			t.Errorf("%s: expected 2 global rules, got %d in:\n%s", source, n, got)
 		}
-		if !strings.HasPrefix(got, "## Standing rules\n- this project rule gamma [rule]\n") {
-			t.Errorf("%s: expected this project's rule first:\n%s", source, got)
+		if !strings.HasPrefix(got, "## Standing rules\n") || strings.Contains(got, "this project rule") || strings.Contains(got, "other project rule") {
+			t.Errorf("%s: --part rules must print global rules only:\n%s", source, got)
 		}
-		if strings.Contains(got, "other project rule") {
-			t.Errorf("%s: another project's rule showed:\n%s", source, got)
+		proj := run(source, "--part", "rules-project")
+		if proj != "## Standing rules for this project\n- this project rule gamma [rule]\n" {
+			t.Errorf("%s: --part rules-project must print this project's rule only:\n%s", source, proj)
 		}
 		if utf8.RuneCountInString(got) >= hookOutputCap {
 			t.Errorf("%s: rules output is over the hook cap", source)

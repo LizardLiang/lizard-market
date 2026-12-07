@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -24,6 +27,43 @@ func normalizeProjectPath(path string) string {
 		path = strings.ToLower(path) // case-insensitive filesystem
 	}
 	return path
+}
+
+// projectRootOrEmpty is the value `memory add --project` stores: an existing
+// directory inside a git repository resolves to its main checkout root (a
+// linked worktree maps to the checkout that owns it); any other path is stored
+// as given. "" stays "" (a global fact).
+func projectRootOrEmpty(project string) string {
+	if project == "" {
+		return ""
+	}
+	return normalizeProjectPath(resolveGitRoot(project))
+}
+
+// resolveGitRoot returns the main checkout root of the repository holding dir,
+// or dir unchanged when dir is not an existing directory, git is missing, or
+// dir is outside a repository.
+func resolveGitRoot(dir string) string {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return dir
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// The git common dir of a main checkout and of its linked worktrees is the
+	// main checkout's .git; its parent is the root. A submodule's common dir is
+	// not named .git, so it falls through to the toplevel.
+	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output(); err == nil {
+		common := filepath.Clean(strings.TrimSpace(string(out)))
+		if common != "" && filepath.Base(common) == ".git" {
+			return filepath.Dir(common)
+		}
+	}
+	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err == nil {
+		if top := strings.TrimSpace(string(out)); top != "" {
+			return filepath.FromSlash(top)
+		}
+	}
+	return dir
 }
 
 // SessionStartCmd returns the 'session start' command

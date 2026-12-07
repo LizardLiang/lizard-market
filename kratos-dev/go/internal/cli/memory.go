@@ -89,7 +89,7 @@ in that project).`,
 				return fmt.Errorf("failed to init db: %w", err)
 			}
 
-			proj := projectOrEmpty(project)
+			proj := projectRootOrEmpty(project)
 
 			if replaceID > 0 {
 				memory, err := db.ReplaceMemory(conn, replaceID, text, category, proj)

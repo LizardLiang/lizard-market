@@ -60,4 +60,32 @@ function fitToBudget(head, body, root, budget = HOOK_OUTPUT_BUDGET) {
   return text;
 }
 
-module.exports = { HOOK_OUTPUT_BUDGET, DROP_ORDER, fitToBudget };
+// Joins plain-text blocks with newlines and keeps the printed total (the join
+// plus the newline console.log adds) within `budget`. A block with a `rank` may
+// be cut: while the total is over budget, every block of the lowest remaining
+// rank is replaced by its `notice` (one line naming the file to read; blocks
+// sharing one notice print it once) or dropped when it has none. A block with
+// no rank is never cut. When the ranked blocks are gone and the total is still
+// over budget the function fails open and returns it.
+function fitBlocks(blocks, budget = HOOK_OUTPUT_BUDGET) {
+  const items = blocks.filter((b) => b && b.text).map((b) => ({ ...b, shown: b.text }));
+  const render = () => {
+    const seen = new Set();
+    return items
+      .map((b) => b.shown)
+      .filter((t) => {
+        if (!t || seen.has(t)) return false;
+        seen.add(t);
+        return true;
+      })
+      .join('\n');
+  };
+  const ranks = [...new Set(items.filter((b) => b.rank).map((b) => b.rank))].sort((a, b) => a - b);
+  for (const rank of ranks) {
+    if (render().length + 1 <= budget) break;
+    for (const b of items) if (b.rank === rank) b.shown = b.notice || '';
+  }
+  return render();
+}
+
+module.exports = { HOOK_OUTPUT_BUDGET, DROP_ORDER, fitToBudget, fitBlocks };
