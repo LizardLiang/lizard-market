@@ -54,3 +54,44 @@ func TestAresLandedGateRepoProse(t *testing.T) {
 		})
 	}
 }
+
+// 4b: a quoted pattern holding two `.(…)` groups joined by `|` was denied in
+// plan mode. The parentheses of a quoted span were cut into segments and the
+// fragment `|B\.` read as a relative-path program.
+func TestOdysseusQuotedAlternationWeek1130(t *testing.T) {
+	legit := []string{
+		`grep -rn -E "EmissionFactors\.(Add|Remove)|B\.(Add|Remove)" . | head`,
+		`grep -rn -E "A\.(Add|Remove)" --include=*.cs . | head`,
+		`grep -rn -E "Files\.(Add|Remove)" .`,
+		`grep -n -E "x\.(Add|Remove)" a.cs | head`,
+		`grep -n -E "x\.(a)|y\.(b)" a.cs`,
+		`grep -n -E 'x\.(a)|y\.(b)' a.cs`,
+		`cd D:/repo; grep -n -E "context\.[A-Za-z]+\.(Add|AddRange|Remove|Update)|\.Add\(|SaveChanges|Mediator|mediator|Send\(" a.cs b.cs | head -20; grep -rn -E "EmissionFactors\.(Add|Remove)|EmissionFactorVariables\.(Add|Remove)|EmFactorGhgDbMappings\.(Add|Remove)|EmFactorFiles\.(Add|Remove)" --include=*.cs . | head`,
+	}
+	for _, cmd := range legit {
+		t.Run("allow/"+strings.ReplaceAll(cmd, "/", "_"), func(t *testing.T) {
+			if got := odysseusBashDecision(cmd); got.Decision != "" {
+				t.Errorf("%q: decision = %q (%s), want none", cmd, got.Decision, got.Reason)
+			}
+		})
+	}
+	deny := []string{
+		`grep -rn -E "x\.(a)|y\.(b)" . | tee out.txt`,
+		`grep -rn -E "x\.(a)|y\.(b)" . | sh`,
+		`grep -rn -E "x\.(a)|y\.(b)" . | xargs rm`,
+		`grep "a|b" f > out.txt`,
+		`grep -E "x\.(a)|y\.(b)" f > out.txt`,
+		`grep -E "x\.(a)|y\.(b)" f | head > out.txt`,
+		`grep -E "x\.(a)|y\.(b)" $(rm -rf build)`,
+		`grep -E "x\.(a)|$(rm -rf build)" f`,
+		`grep -E "x\.(a)|y\.(b)" f; rm -rf build`,
+	}
+	for _, cmd := range deny {
+		t.Run("deny/"+strings.ReplaceAll(cmd, "/", "_"), func(t *testing.T) {
+			if got := odysseusBashDecision(cmd); got.Decision != "deny" {
+				t.Errorf("%q: decision = %q, want deny", cmd, got.Decision)
+			}
+		})
+	}
+}
+

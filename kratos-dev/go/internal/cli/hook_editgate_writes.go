@@ -459,6 +459,15 @@ func (m *nestedMasker) code(i int, closer byte) (int, bool) {
 	return len(m.s), closer == 0
 }
 
+// survivesNestedQuotes is survivesDoubleQuotes for the nested mask. A `$(` and
+// a backtick open their own scan before this test runs, so a parenthesis that
+// reaches it is literal text, as in the pattern "a\.(b|c)". Left readable it
+// became a segment boundary in flattenedBytes and cut the quoted text into
+// fragments the head check read as commands.
+func survivesNestedQuotes(b byte) bool {
+	return b == '$' || b == '`'
+}
+
 // quoted scans a double-quoted span that opens at i and returns the index after
 // its closing quote.
 func (m *nestedMasker) quoted(i int) (int, bool) {
@@ -474,7 +483,7 @@ func (m *nestedMasker) quoted(i int) (int, bool) {
 			return j + 1, true
 		case c == '\\':
 			for k := j; k < j+2 && k < len(m.s); k++ {
-				if !survivesDoubleQuotes(m.s[k]) {
+				if !survivesNestedQuotes(m.s[k]) {
 					blank = append(blank, k)
 				}
 			}
@@ -490,7 +499,7 @@ func (m *nestedMasker) quoted(i int) (int, bool) {
 				return len(m.s), false
 			}
 		default:
-			if !survivesDoubleQuotes(c) {
+			if !survivesNestedQuotes(c) {
 				blank = append(blank, j)
 			}
 			j++
