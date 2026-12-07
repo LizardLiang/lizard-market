@@ -119,6 +119,7 @@ const MEMORY_LIST_TIMEOUT_MS = 1500;
 const SHORT_CALL_TIMEOUT_MS = 600;
 const INIT_TIMEOUT_MS = 2000;
 const GIT_TIMEOUT_MS = 500;
+const STARTED_LINE_RESERVE = 60; // characters left free for the "session started" line registerSession returns
 const SESSION_START_TIMEOUT_MS = 800;
 // Runs in the `--part extras` hook on source "compact" only; that hook has its
 // own 10 s budget and the extras print in about 200 ms.
@@ -259,11 +260,36 @@ function normalizeProject(p) {
   return out;
 }
 
-// True when a stored project path is this project's root or lies under it.
-function projectMatches(stored, root) {
+// True when a stored project path belongs to the project rooted at `root`.
+// The path is the root itself, or, when the root came from git, lies under it
+// and is not an independent repository of its own. Without git the root is only
+// the session's cwd, so a prefix match would claim every project stored below a
+// home or work folder.
+function projectMatches(stored, root, fromGit) {
   const s = normalizeProject(stored);
   const r = normalizeProject(root);
-  return s === r || (r !== "" && s.startsWith(r + "/"));
+  if (s === r) return true;
+  if (!fromGit || r === "" || !s.startsWith(r + "/")) return false;
+  return !insideOtherRepo(toSlashes(stored).replace(/\/+$/, ""), r);
+}
+
+// True when a directory between `stored` and `root` holds a `.git` directory,
+// so the stored path belongs to a nested independent repository. A `.git`
+// file marks a linked worktree or submodule and does not count. A stored path
+// that is gone from disk cannot be told apart and still matches.
+function insideOtherRepo(stored, root) {
+  let d = stored;
+  for (let i = 0; i < 64 && d && normalizeProject(d) !== root; i++) {
+    try {
+      if (fs.statSync(d + "/.git").isDirectory()) return true;
+    } catch (e) {
+      // no .git here
+    }
+    const cut = d.lastIndexOf("/");
+    if (cut <= 0) break;
+    d = d.slice(0, cut);
+  }
+  return false;
 }
 
 // Runs git with an argv array in `dir`; stdout, or null on any failure.
@@ -281,27 +307,53 @@ function gitOut(dir, args) {
   }
 }
 
+// One absolute path from git output, or null. A git older than 2.31 echoes the
+// unknown `--path-format=absolute` option and still exits 0, so output that
+// starts with `--`, spans lines, or is not absolute is no answer.
+function gitPath(out) {
+  const s = toSlashes(out).trim();
+  if (!s || s.startsWith("--") || /[\r\n]/.test(s) || !/^(?:[A-Za-z]:\/|\/)/.test(s)) return null;
+  return s;
+}
+
+// True when a `.git` entry exists in `cwd` or any directory above it.
+function hasGitAbove(cwd) {
+  let d = toSlashes(cwd).replace(/\/+$/, "");
+  for (let i = 0; i < 64 && d; i++) {
+    if (fs.existsSync(d + "/.git")) return true;
+    const cut = d.lastIndexOf("/");
+    if (cut <= 0) break;
+    d = d.slice(0, cut);
+  }
+  return false;
+}
+
 // The main checkout root of the repository holding `cwd`: a linked worktree
 // maps to the checkout that owns it, a subfolder to the repo root. The git
 // common dir of every worktree is the main checkout's `.git`, whose parent is
 // the root; a common dir not named `.git` (a submodule) falls back to the
-// toplevel. Outside a repository, or when git fails, returns `cwd` itself.
+// toplevel. Returns `{ root, fromGit, unresolved }`: outside a repository, or
+// when git fails, `root` is `cwd` itself and `fromGit` is false; `unresolved`
+// is true when a `.git` entry exists above `cwd`, so git should have answered.
 // `git` is injectable so a test can feed fixed output.
-function resolveProjectRoot(cwd, git) {
+function resolveProjectRootInfo(cwd, git) {
   git = git || ((args) => gitOut(cwd, args));
   try {
-    if (!git) return cwd;
-    const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    const common = gitPath(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]));
     if (common) {
-      const c = toSlashes(common).replace(/\/+$/, "");
-      if (c.endsWith("/.git")) return c.slice(0, -"/.git".length);
+      const c = common.replace(/\/+$/, "");
+      if (c.endsWith("/.git")) return { root: c.slice(0, -"/.git".length), fromGit: true, unresolved: false };
     }
-    const top = git(["rev-parse", "--show-toplevel"]);
-    if (top) return toSlashes(top);
+    const top = gitPath(git(["rev-parse", "--show-toplevel"]));
+    if (top) return { root: top, fromGit: true, unresolved: false };
   } catch (e) {
     // fall through to the cwd
   }
-  return cwd;
+  return { root: cwd, fromGit: false, unresolved: hasGitAbove(cwd) };
+}
+
+function resolveProjectRoot(cwd, git) {
+  return resolveProjectRootInfo(cwd, git).root;
 }
 
 // Ranks stored memories for THIS project into tiers: up to SCOPED_CAP
@@ -313,7 +365,7 @@ function resolveProjectRoot(cwd, git) {
 // block, or null when there is nothing to show. Pulled out of formatMemories
 // so a test can call it directly with fixture data instead of a real kratos
 // binary and DB.
-function buildMemoryReport(data, ruleTotal, cwd, root) {
+function buildMemoryReport(data, ruleTotal, cwd, root, fromGit) {
   const memories = (data && data.memories) || [];
   if (memories.length === 0) return null;
   const total = data && typeof data.total === "number" ? data.total : memories.length;
@@ -325,7 +377,7 @@ function buildMemoryReport(data, ruleTotal, cwd, root) {
   for (const m of memories) {
     if (m.category === "rule") continue; // shown by the `--part rules` hook only, never twice
     if (m.project) {
-      if (projectMatches(m.project, root)) scoped.push(m);
+      if (projectMatches(m.project, root, fromGit)) scoped.push(m);
       continue;
     }
     if (m.category === "context") globalContext.push(m);
@@ -369,7 +421,7 @@ function buildMemoryReport(data, ruleTotal, cwd, root) {
 // newest first and keeps that order inside each group. Whole lines are cut
 // from the end when the block would pass `budget` characters, and one line
 // says how many were left out. Returns null when no rule applies.
-function buildRulesReport(ruleMemories, cwd, budget, scope, root) {
+function buildRulesReport(ruleMemories, cwd, budget, scope, root, fromGit) {
   budget = budget || RULES_BUDGET;
   scope = scope || "all";
   root = root || cwd;
@@ -378,7 +430,7 @@ function buildRulesReport(ruleMemories, cwd, budget, scope, root) {
   for (const m of ruleMemories || []) {
     if (!m || typeof m.text !== "string") continue;
     if (m.project) {
-      if (projectMatches(m.project, root)) mine.push(m);
+      if (projectMatches(m.project, root, fromGit)) mine.push(m);
     } else {
       global.push(m);
     }
@@ -429,7 +481,8 @@ function formatMemories(cwd, capture) {
   }
 
   try {
-    return buildMemoryReport(data, countRules(capture), cwd, resolveProjectRoot(cwd));
+    const info = resolveProjectRootInfo(cwd);
+    return buildMemoryReport(data, countRules(capture), cwd, info.root, info.fromGit);
   } catch (e) {
     return null;
   }
@@ -449,14 +502,20 @@ function countRules(capture) {
 
 // `--part rules` / `--part rules-project` body: one scope of the standing
 // rules, one capture of the whole rule category. An older binary that rejects
-// a flag, or any failed call, prints nothing.
+// a flag, or any failed call, prints nothing. In the project part, one line
+// says so when git could not name the root of a directory inside a repository.
 function formatRules(cwd, capture, scope) {
   capture = capture || runKratosCapture;
   try {
     const { out } = capture(["memory", "list", "--category", "rule", "--limit", "0"], MEMORY_LIST_TIMEOUT_MS);
     if (!out) return null;
     const data = JSON.parse(out);
-    return buildRulesReport(data.memories || [], cwd, RULES_BUDGET, scope, scope === "global" ? cwd : resolveProjectRoot(cwd));
+    if (scope === "global") return buildRulesReport(data.memories || [], cwd, RULES_BUDGET, scope, cwd, false);
+    const info = resolveProjectRootInfo(cwd);
+    const report = buildRulesReport(data.memories || [], cwd, RULES_BUDGET, scope, info.root, info.fromGit);
+    if (!info.unresolved) return report;
+    const notice = `Kratos: git could not resolve this project's root, so project rules may be incomplete — \`kratos memory list --category rule --project "${toSlashes(cwd)}"\``;
+    return report ? `${report}\n${notice}` : notice;
   } catch (e) {
     return null;
   }
@@ -923,7 +982,7 @@ function main(payload) {
 
   // 60 characters stay free for the "session started" line registerSession
   // returns; the nag flag is set only when the spec-delta line survived the fit.
-  const fitted = fitBlocks(blocks, HOOK_OUTPUT_BUDGET - 60);
+  const fitted = fitBlocks(blocks, HOOK_OUTPUT_BUDGET - STARTED_LINE_RESERVE);
   const specShown = Boolean(specLine) && fitted.includes(specLine);
   const startedLine = registerSession(sessionId, cwd, source, {
     spec_delta_nag_shown: specShown || Boolean(prevState.spec_delta_nag_shown),
@@ -974,5 +1033,5 @@ if (require.main === module) {
   process.stdin.on("error", finish);
   setTimeout(finish, 300).unref();
 } else {
-  module.exports = { buildMemoryReport, buildRulesReport, resolveProjectRoot, projectMatches, formatRules, formatMemories, formatMemoriesCompact, normalizeProject, formatStateDirNotices, formatVersionMismatchFor };
+  module.exports = { buildMemoryReport, buildRulesReport, resolveProjectRoot, resolveProjectRootInfo, projectMatches, formatRules, formatMemories, formatMemoriesCompact, normalizeProject, formatStateDirNotices, formatVersionMismatchFor };
 }

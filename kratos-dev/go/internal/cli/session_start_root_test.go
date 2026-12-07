@@ -41,7 +41,7 @@ func nodeEval(t *testing.T, fixture any, script string) string {
 
 func rulesScope(t *testing.T, rules []memoryFixtureItem, cwd, root, scope string, budget int) string {
 	return nodeEval(t, map[string]any{"rules": rules, "cwd": cwd, "root": root, "scope": scope, "budget": budget},
-		"process.stdout.write(ss.buildRulesReport(fx.rules, fx.cwd, fx.budget || undefined, fx.scope, fx.root) || '');")
+		"process.stdout.write(ss.buildRulesReport(fx.rules, fx.cwd, fx.budget || undefined, fx.scope, fx.root, true) || '');")
 }
 
 // The resolver maps a linked worktree and a subfolder to the main checkout root
@@ -165,7 +165,7 @@ func TestBuildMemoryReportScopedFactsMatchByRoot(t *testing.T) {
 		{Text: "fact elsewhere", Category: "context", Project: "/w/else"},
 	}, "total": 2}
 	got := nodeEval(t, map[string]any{"data": data},
-		"process.stdout.write(ss.buildMemoryReport(fx.data, 0, '/w/proj/pkg/app', '/w/proj') || '');")
+		"process.stdout.write(ss.buildMemoryReport(fx.data, 0, '/w/proj/pkg/app', '/w/proj', true) || '');")
 	assert.Contains(t, got, "fact in subfolder [context · this project]")
 	assert.NotContains(t, got, "fact elsewhere")
 }
