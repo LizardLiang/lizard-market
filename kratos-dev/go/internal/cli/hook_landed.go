@@ -51,6 +51,8 @@ func aresLandedGateFailure(report, cwd string) string {
 		if !landedAbsPathRE.MatchString(loc) {
 			return fmt.Sprintf("Landed: location %q is not an absolute path — write `(repo <abs-path>)`", loc)
 		}
+		// A location followed by prose after a semicolon: retry with the text
+		// before it.
 		if st, err := os.Stat(loc); err != nil || !st.IsDir() {
 			if head, _, found := strings.Cut(loc, ";"); found {
 				head = strings.Trim(strings.TrimSpace(head), "`\"'")

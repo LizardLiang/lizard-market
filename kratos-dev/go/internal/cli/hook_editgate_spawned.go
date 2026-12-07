@@ -160,6 +160,7 @@ var gateCdThenAndRE = regexp.MustCompile(`^\s*\S+\s+(?:"[^"]*"|'[^']*'|[^\s|&;]+
 // aresOwnWorktreeRoot returns the root of the agent worktree an absolute,
 // literal path names when that worktree belongs to agentID, or the mission
 // worktree (a normalized root, "" when none) when the path sits inside it.
+// The mission match runs first and also applies when agentID is empty.
 // Otherwise "".
 func aresOwnWorktreeRoot(target, agentID, mission string) string {
 	target = strings.TrimSpace(target)
