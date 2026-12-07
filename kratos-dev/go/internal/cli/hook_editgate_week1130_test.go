@@ -61,13 +61,13 @@ func TestAresLandedGateRepoProse(t *testing.T) {
 // fragment `|B\.` read as a relative-path program.
 func TestOdysseusQuotedAlternationWeek1130(t *testing.T) {
 	legit := []string{
-		`grep -rn -E "EmissionFactors\.(Add|Remove)|B\.(Add|Remove)" . | head`,
+		`grep -rn -E "Orders\.(Add|Remove)|B\.(Add|Remove)" . | head`,
 		`grep -rn -E "A\.(Add|Remove)" --include=*.cs . | head`,
 		`grep -rn -E "Files\.(Add|Remove)" .`,
 		`grep -n -E "x\.(Add|Remove)" a.cs | head`,
 		`grep -n -E "x\.(a)|y\.(b)" a.cs`,
 		`grep -n -E 'x\.(a)|y\.(b)' a.cs`,
-		`cd D:/repo; grep -n -E "context\.[A-Za-z]+\.(Add|AddRange|Remove|Update)|\.Add\(|SaveChanges|Mediator|mediator|Send\(" a.cs b.cs | head -20; grep -rn -E "EmissionFactors\.(Add|Remove)|EmissionFactorVariables\.(Add|Remove)|EmFactorGhgDbMappings\.(Add|Remove)|EmFactorFiles\.(Add|Remove)" --include=*.cs . | head`,
+		`cd D:/repo; grep -n -E "context\.[A-Za-z]+\.(Add|AddRange|Remove|Update)|\.Add\(|SaveChanges|Mediator|mediator|Send\(" a.cs b.cs | head -20; grep -rn -E "Orders\.(Add|Remove)|OrderLines\.(Add|Remove)|OrderMaps\.(Add|Remove)|OrderFiles\.(Add|Remove)" --include=*.cs . | head`,
 	}
 	for _, cmd := range legit {
 		t.Run("allow/"+strings.ReplaceAll(cmd, "/", "_"), func(t *testing.T) {

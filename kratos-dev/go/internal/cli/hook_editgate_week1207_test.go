@@ -43,7 +43,7 @@ func TestOdysseusPowerShellBackslashSubexpressionWeek1207(t *testing.T) {
 	}
 	allow := []string{
 		`grep -rn -E "A\.(Add|Remove)" . | head`,
-		`grep -rn -E "EmissionFactors\.(Add|Remove)|B\.(Add|Remove)" . | head`,
+		`grep -rn -E "Orders\.(Add|Remove)|B\.(Add|Remove)" . | head`,
 		`echo "cost is \$5"`,
 		`echo "${HOME}"`,
 		`echo "a\"b"`,
