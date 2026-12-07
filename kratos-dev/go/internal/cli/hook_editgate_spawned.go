@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -156,14 +158,22 @@ var gateChainBreakRE = regexp.MustCompile(`;|\|\||(?:^|[^&>])&(?:[^&]|$)|[\r\n()
 var gateCdThenAndRE = regexp.MustCompile(`^\s*\S+\s+(?:"[^"]*"|'[^']*'|[^\s|&;]+)\s*&&`)
 
 // aresOwnWorktreeRoot returns the root of the agent worktree an absolute,
-// literal path names when that worktree belongs to agentID, or "".
-func aresOwnWorktreeRoot(target, agentID string) string {
+// literal path names when that worktree belongs to agentID, or the mission
+// worktree (a normalized root, "" when none) when the path sits inside it.
+// Otherwise "".
+func aresOwnWorktreeRoot(target, agentID, mission string) string {
 	target = strings.TrimSpace(target)
 	if len(target) >= 2 && (target[0] == '"' || target[0] == '\'') && target[len(target)-1] == target[0] {
 		target = target[1 : len(target)-1]
 	}
 	target = gateSlashPath(target)
-	if agentID == "" || strings.ContainsAny(target, "$~%`(){}*?<>|;&!\"' \t\r\n") || !gateAbsPathRE.MatchString(target) {
+	if strings.ContainsAny(target, "$~%`(){}*?<>|;&!\"' \t\r\n") || !gateAbsPathRE.MatchString(target) {
+		return ""
+	}
+	if mission != "" && aresInside(aresNormPath(target), mission) {
+		return mission
+	}
+	if agentID == "" {
 		return ""
 	}
 	root := aresWorktreeRoot(target)
@@ -188,16 +198,23 @@ func aresOwnWorktreeRoot(target, agentID string) string {
 //
 // A directory change the rule cannot read (a variable head, `eval`, a flag or
 // redirect on the `cd`, `cd` used as a later word) returns false.
-func aresStaysInOwnWorktree(command, cwd, agentID string) bool {
+//
+// mission is the normalized root of the worktree the agent's own prompt names
+// on its `WORKTREE:` line (aresMissionWorktree), or "". It counts as the
+// agent's own worktree under the same two parts.
+func aresStaysInOwnWorktree(command, cwd, agentID, mission string) bool {
 	root := aresWorktreeRoot(cwd)
+	if root == "" && mission != "" && aresInside(aresNormPath(cwd), mission) {
+		root = mission
+	}
 	inside := root != ""
-	if (!inside && agentID == "") || gateGitRedirectsTreeRE.MatchString(command) {
+	if (!inside && agentID == "" && mission == "") || gateGitRedirectsTreeRE.MatchString(command) {
 		return false
 	}
 	dir := aresNormPath(cwd)
 	resolve := func(from, operand string) (string, bool) {
 		if root == "" {
-			if root = aresOwnWorktreeRoot(operand, agentID); root == "" {
+			if root = aresOwnWorktreeRoot(operand, agentID, mission); root == "" {
 				return "", false
 			}
 		}
@@ -335,23 +352,113 @@ func aresForbiddenGit(seg shellSegment, own bool) bool {
 // command is left to Claude Code's normal permission flow. cwd is the payload's
 // working directory; aresStaysInOwnWorktree decides whether a reset, a path
 // checkout or a restore may run.
-func aresBashGate(command, cwd, agentID string) (res editGateResult) {
+func aresBashGate(command, cwd, agentID string) editGateResult {
+	return aresBashGateWith(command, cwd, agentID, nil)
+}
+
+// aresBashGateWith is aresBashGate with a lookup for the worktree the agent's
+// own prompt names. The lookup reads a transcript, so it runs once and only
+// when a git form is denied for lack of an own worktree.
+func aresBashGateWith(command, cwd, agentID string, missionRoot func() string) (res editGateResult) {
 	defer func() {
 		if r := recover(); r != nil {
 			debugLog("edit-gate: ares shell rule panic: %v", r)
 			res = editGateResult{Decision: "deny", Reason: "The Ares shell check failed on this command. Split it into simpler commands."}
 		}
 	}()
-	own := aresStaysInOwnWorktree(command, cwd, agentID)
+	own := aresStaysInOwnWorktree(command, cwd, agentID, "")
+	looked := false
 	for _, seg := range splitShellSegments(command) {
 		if gateHookBypassRE.MatchString(seg.masked) {
 			return editGateResult{Decision: "deny", Reason: aresHookBypassDenyReason}
+		}
+		if !aresForbiddenGit(seg, own) {
+			continue
+		}
+		if !own && !looked && missionRoot != nil {
+			looked = true
+			if root := missionRoot(); root != "" {
+				own = aresStaysInOwnWorktree(command, cwd, agentID, root)
+			}
 		}
 		if aresForbiddenGit(seg, own) {
 			return editGateResult{Decision: "deny", Reason: aresGitDenyReason}
 		}
 	}
 	return editGateResult{}
+}
+
+// gateWorktreeLineRE reads the `WORKTREE: <abs path> (branch …). Work only
+// there.` line an orchestrator puts in a mission that runs in a worktree it
+// made itself.
+var gateWorktreeLineRE = regexp.MustCompile(`(?mi)^\s*WORKTREE:\s*(\S.*?)\s*$`)
+
+// gateFirstUserText returns the text of the first user entry in a transcript
+// head, or "".
+func gateFirstUserText(head string) string {
+	for _, line := range strings.Split(head, "\n") {
+		var entry struct {
+			Type    string `json:"type"`
+			Message *struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(line), &entry) != nil || entry.Type != "user" || entry.Message == nil {
+			continue
+		}
+		if s, ok := handbackRawString(entry.Message.Content); ok {
+			return s
+		}
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(entry.Message.Content, &blocks) != nil {
+			return ""
+		}
+		var texts []string
+		for _, b := range blocks {
+			if b.Type == "text" {
+				texts = append(texts, b.Text)
+			}
+		}
+		return strings.Join(texts, "\n")
+	}
+	return ""
+}
+
+// aresMissionWorktree returns the normalized root of the worktree the agent's
+// own first prompt names on its `WORKTREE:` line, or "". The directory must
+// exist, be absolute and literal, and be a linked worktree (its `.git` is a
+// file), never the main checkout of its repository, so a mission that names the
+// main checkout gains nothing. An unreadable transcript, a missing line or any
+// failed test returns "": the git forms stay denied.
+func aresMissionWorktree(input preToolUseInput) string {
+	prompt := gateFirstUserText(gateReadTranscriptHead(spawnedTranscriptPath(input)))
+	m := gateWorktreeLineRE.FindStringSubmatch(prompt)
+	if m == nil {
+		return ""
+	}
+	value := strings.TrimLeft(m[1], "`\"'")
+	if end := strings.Index(value, " ("); end >= 0 {
+		value = value[:end]
+	}
+	value = strings.Trim(gateSlashPath(strings.TrimRight(strings.TrimSpace(value), "`\"'.,;")), "`\"'")
+	if value == "" || !gateAbsPathRE.MatchString(value) || strings.ContainsAny(value, "$~%`(){}*?<>|;&!\"' \t\r\n") {
+		return ""
+	}
+	disk := filepath.FromSlash(value)
+	if st, err := os.Stat(disk); err != nil || !st.IsDir() {
+		return ""
+	}
+	if st, err := os.Stat(filepath.Join(disk, ".git")); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	main := gateMainRootLookup(value)
+	if main == "" || aresNormPath(main) == aresNormPath(value) {
+		return ""
+	}
+	return aresNormPath(value)
 }
 
 // readOnlyChildMarker is the first line of the block hermes.md puts in every
@@ -442,7 +549,7 @@ func spawnedAgentGate(input preToolUseInput) editGateResult {
 		return editGateResult{}
 	}
 	if strings.Contains(strings.ToLower(input.AgentType), "ares") {
-		return aresBashGate(input.ToolInput.Command, input.Cwd, input.AgentID)
+		return aresBashGateWith(input.ToolInput.Command, input.Cwd, input.AgentID, func() string { return aresMissionWorktree(input) })
 	}
 	return readOnlyChildGitGate(input)
 }

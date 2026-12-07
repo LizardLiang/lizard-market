@@ -208,3 +208,88 @@ func TestAresBlockedCheckpointNonCompletionWeek1130(t *testing.T) {
 		t.Errorf("normal checkpoint with no evidence must still fail")
 	}
 }
+
+// 4e: an Ares run in a worktree its mission names (`WORKTREE: <abs path> …`)
+// may revert its own edit there, under the rules of an agent-<id> worktree.
+func TestAresMissionWorktreeWeek1130(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(base, "REPO_B")
+	if err := os.MkdirAll(filepath.Join(main, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, main, "init", "-q")
+	if err := os.WriteFile(filepath.Join(main, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, main, "add", "a.txt")
+	gitRun(t, main, "commit", "-q", "-m", "first")
+	wt := filepath.Join(base, "wt-x")
+	wt2 := filepath.Join(base, "wt-y")
+	gitRun(t, main, "worktree", "add", "-q", "-b", "feat/x", wt)
+	gitRun(t, main, "worktree", "add", "-q", "-b", "feat/y", wt2)
+	slash := filepath.ToSlash
+	line := func(p string) string {
+		return "Fix the thing.\n\nWORKTREE: " + p + " (branch feat/x @ bf8b5ad). Work only there.\n\nDone when tests pass."
+	}
+	run := func(prompt string, haveTranscript bool, cwd, cmd string) editGateResult {
+		var tp string
+		if haveTranscript {
+			tp = writeHandbackTranscript(t, "sessE", "aE1", userPromptLine(prompt))
+		} else {
+			tp = filepath.Join(t.TempDir(), "sessE.jsonl")
+		}
+		in := preToolUseInput{ToolName: "Bash", AgentType: "kratos:ares", AgentID: "aE1", SessionID: "sessE", TranscriptPath: tp, Cwd: cwd}
+		in.ToolInput.Command = cmd
+		return spawnedAgentGate(in)
+	}
+	W, W2, M := slash(wt), slash(wt2), slash(main)
+	cases := []struct {
+		name, prompt, cwd, cmd string
+		noTranscript           bool
+		deny                   bool
+	}{
+		{"checkout rev -- file after cd", line(wt), main, `cd ` + W + ` && git checkout bf8b5ad -- f.go`, false, false},
+		{"checkout -- files then status", line(wt), main, `cd ` + W + ` && git checkout -- a.go b.go && git status --short`, false, false},
+		{"quoted cd operand", line(wt), main, `cd "` + W + `" && git checkout -- f.go`, false, false},
+		{"payload cwd inside the worktree", line(wt), W, `git checkout -- f.go`, false, false},
+		{"payload cwd in a subdirectory", line(wt), W + "/src", `git checkout -- f.go`, false, false},
+		{"git -C the worktree", line(wt), main, `git -C ` + W + ` checkout -- f.go`, false, false},
+		{"reset --hard after cd", line(wt), main, `cd ` + W + ` && git reset --hard HEAD`, false, false},
+		{"restore after cd", line(wt), main, `cd ` + W + ` && git restore f.go`, false, false},
+		{"slash worktree line", line(W), main, `cd ` + W + ` && git checkout -- f.go`, false, false},
+
+		{"bare checkout of a file is denied as for agent worktrees", line(wt), main, `cd ` + W + ` && git checkout f.go && git status --short | head -20`, false, true},
+		{"mission names the main checkout", line(main), main, `cd ` + M + ` && git checkout -- f.go`, false, true},
+		{"mission names a subdirectory of the main checkout", line(filepath.Join(main, "src")), main, `cd ` + M + `/src && git checkout -- f.go`, false, true},
+		{"mission names a missing path", line(filepath.Join(base, "wt-nope")), main, `cd ` + slash(filepath.Join(base, "wt-nope")) + ` && git checkout -- f.go`, false, true},
+		{"mission names a relative path", line("wt-x"), main, `cd wt-x && git checkout -- f.go`, false, true},
+		{"command cds to another worktree", line(wt), main, `cd ` + W2 + ` && git checkout -- f.go`, false, true},
+		{"command cds to the main checkout", line(wt), main, `cd ` + M + ` && git checkout -- f.go`, false, true},
+		{"cd to the worktree then out", line(wt), main, `cd ` + W + ` && cd ` + M + ` && git checkout -- f.go`, false, true},
+		{"git -C another worktree", line(wt), main, `git -C ` + W2 + ` checkout -- f.go`, false, true},
+		{"transcript unreadable", line(wt), main, `cd ` + W + ` && git checkout -- f.go`, true, true},
+		{"no worktree line in the prompt", "Fix the thing.", main, `cd ` + W + ` && git checkout -- f.go`, false, true},
+		{"stash in the mission worktree", line(wt), main, `cd ` + W + ` && git stash`, false, true},
+		{"clean in the mission worktree", line(wt), main, `cd ` + W + ` && git clean -fd`, false, true},
+		{"GIT_DIR in the mission worktree", line(wt), main, `cd ` + W + ` && GIT_DIR=` + M + `/.git git checkout -- f.go`, false, true},
+		{"--work-tree in the mission worktree", line(wt), main, `cd ` + W + ` && git --work-tree=` + M + ` checkout -- f.go`, false, true},
+		{"checkout dot in the main checkout", line(wt), main, `git checkout -- .`, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := run(tc.prompt, !tc.noTranscript, tc.cwd, tc.cmd)
+			if tc.deny && got.Decision != "deny" {
+				t.Errorf("want deny, got %q", got.Decision)
+			}
+			if !tc.deny && got.Decision != "" {
+				t.Errorf("want allow, got %q (%s)", got.Decision, got.Reason)
+			}
+		})
+	}
+}
