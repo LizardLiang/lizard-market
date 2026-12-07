@@ -234,7 +234,7 @@ var (
 
 // odysseusShellWriteKind classifies a shell command: no known write, a known
 // write, or a redirect into a plan, flow or spec-delta file.
-func odysseusShellWriteKind(command string) shellWriteKind {
+func odysseusShellWriteKind(command, root string) shellWriteKind {
 	noBodies := stripHeredocBodies(command)
 	if gateFakeNullRE.MatchString(maskQuotedNested(noBodies)) {
 		return shellWriteFound
@@ -254,8 +254,9 @@ func odysseusShellWriteKind(command string) shellWriteKind {
 	segs = substituteAssignments(flatRaw, segs)
 	kind := shellNoWrite
 	afterControl := false
+	env := shellEnv{root: root}
 	for _, seg := range segs {
-		switch shellSegmentWrite(seg, 0, afterControl) {
+		switch shellSegmentWrite(seg, 0, afterControl, env) {
 		case shellDocRedirect:
 			return shellDocRedirect
 		case shellWriteFound:
@@ -264,8 +265,27 @@ func odysseusShellWriteKind(command string) shellWriteKind {
 		if t := strings.TrimSpace(seg.raw); t != "" {
 			afterControl = gateControlHeadRE.MatchString(t)
 		}
+		env.movedDir = env.movedDir || segmentChangesDir(seg.raw)
 	}
 	return kind
+}
+
+// shellEnv is what a segment needs to know about the command around it: the
+// containment root of the call, and whether an earlier segment changed the
+// directory, which makes every relative target resolve somewhere else.
+type shellEnv struct {
+	root     string
+	movedDir bool
+}
+
+// segmentChangesDir reports a directory verb anywhere in the segment's words.
+func segmentChangesDir(raw string) bool {
+	for _, f := range strings.Fields(raw) {
+		if gateDirVerbs[strings.ToLower(strings.Trim(f, `"'`))] {
+			return true
+		}
+	}
+	return false
 }
 
 // gateMaxAssignments caps the NAME=value segments in one command. Both
@@ -320,7 +340,7 @@ func expandFlagAssignments(flatMasked string, segs []shellSegment) []shellSegmen
 
 // isReadOnlyShellCommand reports whether command holds no known write.
 func isReadOnlyShellCommand(command string) bool {
-	return odysseusShellWriteKind(command) == shellNoWrite
+	return odysseusShellWriteKind(command, "") == shellNoWrite
 }
 
 // stripHeredocBodies drops here-document bodies: they are text for a program,
@@ -481,6 +501,11 @@ func (m *nestedMasker) quoted(i int) (int, bool) {
 				m.out[k] = 'x'
 			}
 			return j + 1, true
+		case c == '\\' && j+1 < len(m.s) && m.s[j+1] == '$':
+			// PowerShell reads a backslash as a literal, so `\$(` still opens a
+			// subexpression there. Blank the backslash only; `$(` scans next.
+			blank = append(blank, j)
+			j++
 		case c == '\\':
 			for k := j; k < j+2 && k < len(m.s); k++ {
 				if !survivesNestedQuotes(m.s[k]) {
@@ -593,7 +618,7 @@ func trimPair(raw, masked string) (string, string, bool) {
 	return raw[lead:end], masked[lead:end], true
 }
 
-func shellSegmentWrite(seg shellSegment, depth int, afterControl bool) shellWriteKind {
+func shellSegmentWrite(seg shellSegment, depth int, afterControl bool, env shellEnv) shellWriteKind {
 	raw, masked, ok := trimPair(seg.raw, seg.masked)
 	if !ok {
 		return shellWriteFound
@@ -629,14 +654,14 @@ func shellSegmentWrite(seg shellSegment, depth int, afterControl bool) shellWrit
 			return shellWriteFound // `time -p rm x`: the flag hides the program
 		}
 	}
-	if kind == shellNoWrite && segmentCommandWrites(body, mbody, depth, afterControl) {
+	if kind == shellNoWrite && segmentCommandWrites(body, mbody, depth, afterControl, env) {
 		kind = shellWriteFound
 	}
 	return kind
 }
 
 // segmentCommandWrites reports a known write in the command a segment runs.
-func segmentCommandWrites(body, masked string, depth int, afterControl bool) bool {
+func segmentCommandWrites(body, masked string, depth int, afterControl bool, env shellEnv) bool {
 	if leadingAssignmentHijacks(body) {
 		return true
 	}
@@ -672,7 +697,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 		return true
 	}
 	if head == "mkdir" {
-		return !mkdirPlanningOnly(args)
+		return !mkdirPlanningOnly(strings.Fields(gateEffectiveSegmentText(body))[1:], env)
 	}
 	if gateWriteMutatorHeads[head] {
 		return true
@@ -722,7 +747,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 	case "xargs", "nohup", "exec", "timeout", "watch", "nice", "ionice", "setsid":
 		if rest := peelRunner(head, args); len(rest) > 0 && depth < 4 {
 			joined := strings.Join(rest, " ")
-			return shellSegmentWrite(shellSegment{raw: joined, masked: maskQuoted(joined)}, depth+1, false) != shellNoWrite
+			return shellSegmentWrite(shellSegment{raw: joined, masked: maskQuoted(joined)}, depth+1, false, env) != shellNoWrite
 		}
 		return false
 	}
@@ -735,32 +760,52 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool) boo
 	return false
 }
 
-// odysseusShellRoot is the containment root of the plan-mode shell call being
-// classified, set by odysseusGate before the classifier runs. An empty root
-// leaves an absolute mkdir target unanchored, as for a Write with no cwd.
-var odysseusShellRoot string
-
 // mkdirPlanningOnly reports a mkdir whose every target is a directory the
 // plan-mode Write allowlist covers (isPlanningDirPath). The only flags allowed
 // are -p, -v and --parents; a variable, glob, brace, tilde or substitution in a
-// target, or no target at all, is not.
-func mkdirPlanningOnly(args []string) bool {
+// target, or no target at all, is not. A PowerShell array (`a,b`), a quote that
+// does not wrap the whole token, a drive-relative target (`C:x`), and any
+// directory change earlier in the command each move a target out of the root.
+func mkdirPlanningOnly(args []string, env shellEnv) bool {
+	if env.movedDir {
+		return false
+	}
 	targets := 0
 	for _, a := range args {
+		inner := unwrapQuotes(a)
 		switch {
 		case a == "":
 		case a == "--parents" || a == "-p" || a == "-v" || a == "-pv" || a == "-vp":
 		case strings.HasPrefix(a, "-"):
 			return false
-		case strings.ContainsAny(a, "$*?[]{}~`;<>&|()!#"):
+		case strings.ContainsAny(inner, "$*?[]{}~`;<>&|()!#,=@\"'"):
 			return false
-		case !isPlanningDirPath(a, odysseusShellRoot):
+		case driveRelative(inner):
+			return false
+		case !isPlanningDirPath(inner, env.root):
 			return false
 		default:
 			targets++
 		}
 	}
 	return targets > 0
+}
+
+// unwrapQuotes cuts one pair of quotes that wraps the whole token.
+func unwrapQuotes(a string) string {
+	if len(a) >= 2 && (a[0] == '"' || a[0] == '\'') && a[len(a)-1] == a[0] {
+		return a[1 : len(a)-1]
+	}
+	return a
+}
+
+// driveRelative reports `X:` not followed by a slash, a path Windows resolves
+// against the current directory of drive X.
+func driveRelative(p string) bool {
+	if len(p) < 2 || p[1] != ':' || !(p[0] >= 'a' && p[0] <= 'z' || p[0] >= 'A' && p[0] <= 'Z') {
+		return false
+	}
+	return len(p) == 2 || (p[2] != '/' && p[2] != '\\')
 }
 
 func operands(args []string) []string {

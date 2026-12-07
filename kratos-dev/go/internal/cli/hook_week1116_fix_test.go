@@ -117,7 +117,7 @@ func TestTrimPairMismatchFailsClosed(t *testing.T) {
 	if _, _, ok := trimPair("abc ", "ab"); ok {
 		t.Error("a raw/masked pair of different length must be unusable")
 	}
-	if kind := shellSegmentWrite(shellSegment{raw: "echo hi", masked: "echo"}, 0, false); kind != shellWriteFound {
+	if kind := shellSegmentWrite(shellSegment{raw: "echo hi", masked: "echo"}, 0, false, shellEnv{}); kind != shellWriteFound {
 		t.Errorf("a misaligned segment must classify as a write, got %v", kind)
 	}
 	r, m, ok := trimPair("  ab \n", "  xx \n")
@@ -129,7 +129,7 @@ func TestTrimPairMismatchFailsClosed(t *testing.T) {
 func TestOdysseusClassifierPanicDeniesWithShortReason(t *testing.T) {
 	old := odysseusShellClassifier
 	defer func() { odysseusShellClassifier = old }()
-	odysseusShellClassifier = func(string) shellWriteKind { panic("boom") }
+	odysseusShellClassifier = func(string, string) shellWriteKind { panic("boom") }
 	got := odysseusBashDecision("ls")
 	if got.Decision != "deny" || got.Reason != odysseusClassifierFailedReason {
 		t.Errorf("decision %q reason %q, want a deny with the short reason", got.Decision, got.Reason)
@@ -279,7 +279,7 @@ func TestOdysseusClassifierNeverPanics(t *testing.T) {
 					t.Fatalf("%q: classifier panic: %v", cmd, r)
 				}
 			}()
-			odysseusShellWriteKind(cmd)
+			odysseusShellWriteKind(cmd, "")
 			aresBashGate(cmd, "C:/m/.claude/worktrees/agent-a1", "")
 		}()
 	}

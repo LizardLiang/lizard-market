@@ -779,8 +779,7 @@ func odysseusGate(input preToolUseInput, ledger map[string]any) editGateResult {
 		// classification closes the hole a PowerShell-only matcher left:
 		// hooks.json used to gate Bash but not PowerShell, so those verbs ran
 		// ungated.
-		odysseusShellRoot = cwd
-		return odysseusShellDecision(input.ToolInput.Command)
+		return odysseusShellDecision(input.ToolInput.Command, cwd)
 	}
 	return editGateResult{}
 }
@@ -795,7 +794,7 @@ var odysseusShellClassifier = odysseusShellWriteKind
 
 // odysseusShellDecision classifies one shell command for an inline or spawned
 // Odysseus. A panic in the classifier becomes a deny.
-func odysseusShellDecision(c string) (res editGateResult) {
+func odysseusShellDecision(c, root string) (res editGateResult) {
 	defer func() {
 		if r := recover(); r != nil {
 			debugLog("edit-gate: shell classifier panic: %v", r)
@@ -805,7 +804,7 @@ func odysseusShellDecision(c string) (res editGateResult) {
 	if isReadOnlyKratosCommand(c) {
 		return editGateResult{}
 	}
-	switch odysseusShellClassifier(c) {
+	switch odysseusShellClassifier(c, root) {
 	case shellNoWrite:
 		return editGateResult{}
 	case shellDocRedirect:
