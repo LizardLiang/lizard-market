@@ -200,7 +200,10 @@ window still comes back.`,
 				return fmt.Errorf("failed to init db: %w", err)
 			}
 
-			opts := db.MemoryListOpts{Category: category, Project: projectOrEmpty(project), Limit: limit}
+			// Resolve as `memory add` does, so a fact added from a subfolder
+			// is listed with the same flag.
+			root, fromGit := projectRootInfo(project)
+			opts := db.MemoryListOpts{Category: category, Project: root, ProjectUnder: fromGit, Limit: limit}
 			if since != "" {
 				d, err := parseSince(since)
 				if err != nil {

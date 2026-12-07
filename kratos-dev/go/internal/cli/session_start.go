@@ -34,36 +34,66 @@ func normalizeProjectPath(path string) string {
 // linked worktree maps to the checkout that owns it); any other path is stored
 // as given. "" stays "" (a global fact).
 func projectRootOrEmpty(project string) string {
-	if project == "" {
-		return ""
-	}
-	return normalizeProjectPath(resolveGitRoot(project))
+	root, _ := projectRootInfo(project)
+	return root
 }
 
-// resolveGitRoot returns the main checkout root of the repository holding dir,
-// or dir unchanged when dir is not an existing directory, git is missing, or
-// dir is outside a repository.
-func resolveGitRoot(dir string) string {
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return dir
+// projectRootInfo is projectRootOrEmpty plus whether the root came from git. A
+// root that did not come from git is the given path itself, so a reader must
+// match it exactly: a prefix match on a home folder would claim every project
+// stored below it.
+func projectRootInfo(project string) (string, bool) {
+	if project == "" {
+		return "", false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	root, fromGit := resolveGitRoot(project)
+	return normalizeProjectPath(root), fromGit
+}
+
+// gitProbeTimeout bounds each git call of resolveGitRoot. Two calls run in
+// the worst case, and a cold start of git on Windows is slow.
+const gitProbeTimeout = 2 * time.Second
+
+// gitPathOutput accepts one absolute path from git output. A git older than
+// 2.31 echoes the unknown `--path-format=absolute` option and still exits 0, so
+// output that starts with `--`, spans lines, or is not absolute is no answer.
+func gitPathOutput(out []byte) (string, bool) {
+	s := strings.TrimSpace(string(out))
+	if s == "" || strings.HasPrefix(s, "--") || strings.ContainsAny(s, "\r\n") {
+		return "", false
+	}
+	if !filepath.IsAbs(filepath.FromSlash(s)) && !strings.HasPrefix(s, "/") {
+		return "", false
+	}
+	return s, true
+}
+
+// resolveGitRoot returns the main checkout root of the repository holding dir
+// and true, or dir unchanged and false when dir is not an existing directory,
+// git is missing or fails, or dir is outside a repository.
+func resolveGitRoot(dir string) (string, bool) {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return dir, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitProbeTimeout)
 	defer cancel()
 	// The git common dir of a main checkout and of its linked worktrees is the
 	// main checkout's .git; its parent is the root. A submodule's common dir is
 	// not named .git, so it falls through to the toplevel.
 	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output(); err == nil {
-		common := filepath.Clean(strings.TrimSpace(string(out)))
-		if common != "" && filepath.Base(common) == ".git" {
-			return filepath.Dir(common)
+		if p, ok := gitPathOutput(out); ok {
+			common := filepath.Clean(filepath.FromSlash(p))
+			if filepath.Base(common) == ".git" {
+				return filepath.Dir(common), true
+			}
 		}
 	}
 	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err == nil {
-		if top := strings.TrimSpace(string(out)); top != "" {
-			return filepath.FromSlash(top)
+		if top, ok := gitPathOutput(out); ok {
+			return filepath.FromSlash(top), true
 		}
 	}
-	return dir
+	return dir, false
 }
 
 // SessionStartCmd returns the 'session start' command

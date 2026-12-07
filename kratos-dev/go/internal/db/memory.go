@@ -22,8 +22,11 @@ type Memory struct {
 type MemoryListOpts struct {
 	Category string // "" or "all" means every category
 	Project  string // exact match on the project column; "" means no filter
-	SinceMs  int64  // created_at >= SinceMs when > 0
-	Limit    int    // > 0 caps the result (newest first)
+	// ProjectUnder also matches rows stored under Project + "/": facts saved
+	// from a subfolder or a worktree path before the writer stored git roots.
+	ProjectUnder bool
+	SinceMs      int64 // created_at >= SinceMs when > 0
+	Limit        int   // > 0 caps the result (newest first)
 }
 
 // EnsureMemoryProjectColumn adds user_memories.project on databases created
@@ -130,8 +133,14 @@ func ListMemoriesOpts(db *sql.DB, opts MemoryListOpts) ([]*Memory, error) {
 		args = append(args, opts.Category)
 	}
 	if opts.Project != "" {
-		where = append(where, "project = ?")
-		args = append(args, opts.Project)
+		if opts.ProjectUnder {
+			prefix := strings.TrimRight(opts.Project, "/") + "/"
+			where = append(where, "(project = ? OR substr(project, 1, ?) = ?)")
+			args = append(args, opts.Project, utf8.RuneCountInString(prefix), prefix)
+		} else {
+			where = append(where, "project = ?")
+			args = append(args, opts.Project)
+		}
 	}
 	if opts.SinceMs > 0 {
 		where = append(where, "created_at >= ?")
