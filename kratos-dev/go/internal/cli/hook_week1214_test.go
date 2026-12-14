@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -153,5 +154,80 @@ func TestTestCmdInterpreterFlagsWeek1214(t *testing.T) {
 		if testCmdRE.MatchString(c) {
 			t.Errorf("%q: want not a test command", c)
 		}
+	}
+}
+
+// Ares in its own worktree may restore a file and then run more commands. A
+// leading cd to an existing directory inside the worktree cannot fail, so the
+// commands after it cannot run in another directory. A mission line may carry
+// the path followed by a dash and prose.
+func TestAresOwnWorktreeChainWeek1214(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(base, "REPO_C")
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, main, "init", "-q")
+	if err := os.WriteFile(filepath.Join(main, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, main, "add", "a.txt")
+	gitRun(t, main, "commit", "-q", "-m", "first")
+	wt := filepath.Join(base, "wt-x")
+	gitRun(t, main, "worktree", "add", "-q", "-b", "feat/x", wt)
+	if err := os.MkdirAll(filepath.Join(wt, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	W, M := filepath.ToSlash(wt), filepath.ToSlash(main)
+
+	gate := func(prompt, cmd string) editGateResult {
+		tp := writeHandbackTranscript(t, "sessW", "aW1", userPromptLine(prompt))
+		in := preToolUseInput{ToolName: "Bash", AgentType: "kratos:ares", AgentID: "aW1", SessionID: "sessW", TranscriptPath: tp, Cwd: M}
+		in.ToolInput.Command = cmd
+		return spawnedAgentGate(in)
+	}
+	prompt := "Fix the thing.\n\nWORKTREE: " + W + " (branch feat/x). Work only there.\n"
+	cases := []struct {
+		name, cmd string
+		deny      bool
+	}{
+		{"heredoc after the restore", "cd \"" + W + "/sub\" && git checkout -- f && python - <<'EOF'\nprint(1)\nEOF", false},
+		{"command after the heredoc", "cd \"" + W + "/sub\" && git checkout -- f && python - <<'EOF'\nprint(1)\nEOF\ngit diff --stat", false},
+		{"semicolon after the restore", "cd \"" + W + "\" && git checkout -- f; git status --short", false},
+		{"cd target does not exist", "cd \"" + W + "/missing\" && git checkout -- f; git status", true},
+		{"second cd leaves the worktree", "cd \"" + W + "\" && git checkout -- f; cd .. ; git checkout -- g", true},
+		{"cd to the main checkout", "cd \"" + M + "\" && git checkout -- f", true},
+		{"cd to the main checkout, then a semicolon", "cd \"" + M + "\" && git checkout -- f; git status", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := gate(prompt, tc.cmd)
+			if tc.deny && got.Decision != "deny" {
+				t.Errorf("want deny, got %q", got.Decision)
+			}
+			if !tc.deny && got.Decision != "" {
+				t.Errorf("want allow, got %q (%s)", got.Decision, got.Reason)
+			}
+		})
+	}
+
+	mission := func(line string) string {
+		tp := writeHandbackTranscript(t, "sessM", "aM1", userPromptLine("Fix it.\n\n"+line+"\n"))
+		return aresMissionWorktree(preToolUseInput{AgentType: "kratos:ares", AgentID: "aM1", SessionID: "sessM", TranscriptPath: tp})
+	}
+	if got := mission("WORKTREE: " + W + " \u2014 it does not exist yet."); got != aresNormPath(W) {
+		t.Errorf("dash after the path: got %q, want %q", got, aresNormPath(W))
+	}
+	if got := mission("WORKTREE: `" + W + "`, work only there."); got != aresNormPath(W) {
+		t.Errorf("backticks and comma: got %q, want %q", got, aresNormPath(W))
+	}
+	if got := mission("WORKTREE: " + M + " \u2014 x"); got != "" {
+		t.Errorf("main checkout: got %q, want empty", got)
 	}
 }

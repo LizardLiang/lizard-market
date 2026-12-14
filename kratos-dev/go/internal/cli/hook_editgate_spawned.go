@@ -129,6 +129,23 @@ func aresResolveInside(dir, target, root string) (string, bool) {
 	return p, aresInside(p, root)
 }
 
+// aresDirExists reports whether a `cd` operand, already resolved inside the
+// worktree, names a directory on disk. A cd to such a directory cannot fail,
+// so the commands chained after it run in that directory. A relative operand
+// is read against the payload cwd.
+func aresDirExists(cwd, operand string) bool {
+	t := strings.TrimSpace(operand)
+	if len(t) >= 2 && (t[0] == '"' || t[0] == '\'') && t[len(t)-1] == t[0] {
+		t = t[1 : len(t)-1]
+	}
+	t = gateSlashPath(t)
+	if !gateAbsPathRE.MatchString(t) {
+		t = gateSlashPath(cwd) + "/" + t
+	}
+	st, err := os.Stat(filepath.FromSlash(t))
+	return err == nil && st.IsDir()
+}
+
 // aresDirOperand returns the one operand of a `cd`-like command, or false when
 // there is a redirect, a second argument or a flag.
 func aresDirOperand(rest string) (string, bool) {
@@ -191,7 +208,8 @@ func aresOwnWorktreeRoot(target, agentID, mission string) string {
 //     the payload cwd is inside it; or the first directory the command names
 //     is an absolute literal path into the worktree of the payload's own
 //     agentID and either a `cd` to it opens the command (no git command runs
-//     before it and the rest is one `&&` chain, so a failed `cd` ends it) or
+//     before it and either the rest is one `&&` chain, so a failed `cd` ends it,
+//     or the `cd` target is a directory that exists on disk and cannot fail) or
 //     the git command carries `-C <that path>` itself;
 //  2. the command gives git no other place to act: every `cd`-like target and
 //     every `git -C` operand is a literal path inside that same worktree, and
@@ -237,10 +255,14 @@ func aresStaysInOwnWorktree(command, cwd, agentID, mission string) bool {
 			if !ok {
 				return false
 			}
-			if !inside && (n != 0 || !gateCdThenAndRE.MatchString(command) || gateChainBreakRE.MatchString(maskQuoted(command))) {
+			if !inside && (n != 0 || !gateCdThenAndRE.MatchString(command)) {
 				return false
 			}
+			start := !inside
 			if dir, ok = resolve(dir, operand); !ok {
+				return false
+			}
+			if start && gateChainBreakRE.MatchString(maskQuoted(command)) && !aresDirExists(cwd, operand) {
 				return false
 			}
 			inside = true
@@ -441,7 +463,7 @@ func aresMissionWorktree(input preToolUseInput) string {
 		return ""
 	}
 	value := strings.TrimLeft(m[1], "`\"'")
-	if end := strings.Index(value, " ("); end >= 0 {
+	if end := strings.IndexAny(value, " \t"); end >= 0 {
 		value = value[:end]
 	}
 	value = strings.Trim(gateSlashPath(strings.TrimRight(strings.TrimSpace(value), "`\"'.,;")), "`\"'")
