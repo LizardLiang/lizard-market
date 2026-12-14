@@ -130,3 +130,28 @@ func TestAutoBackgroundedShellTaskWaitsWeek1214(t *testing.T) {
 		})
 	}
 }
+
+// An interpreter flag between python and -m, and the py launcher, still run a
+// test module.
+func TestTestCmdInterpreterFlagsWeek1214(t *testing.T) {
+	yes := []string{
+		`python -I -m unittest discover -s migration -p "test_*.py" -v`,
+		`python3 -m pytest`,
+		`py -3 -m pytest`,
+		`python -I -X utf8 -m unittest`,
+	}
+	no := []string{
+		`python -I tools/gen.py`,
+		`python -c "import unittest"`,
+	}
+	for _, c := range yes {
+		if !testCmdRE.MatchString(c) {
+			t.Errorf("%q: want a test command", c)
+		}
+	}
+	for _, c := range no {
+		if testCmdRE.MatchString(c) {
+			t.Errorf("%q: want not a test command", c)
+		}
+	}
+}
