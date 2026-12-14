@@ -231,3 +231,37 @@ func TestAresOwnWorktreeChainWeek1214(t *testing.T) {
 		t.Errorf("main checkout: got %q, want empty", got)
 	}
 }
+
+// Plan mode: asking a kratos command for its help text is a read, and a
+// backslash-escaped backtick inside double quotes is literal text.
+func TestOdysseusReadOnlyWeek1214(t *testing.T) {
+	bt := "`"
+	allow := []string{
+		`kratos spec --help`,
+		`kratos memory add x --help`,
+		`kratos memory add x -h`,
+		"f=a.html; grep -o \"a\\" + bt + ":\\" + bt + "b.\\{15\\}\" $f | head -1",
+		"grep \"a\\" + bt + "b\" f",
+	}
+	for _, cmd := range allow {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
+				t.Errorf("%q: decision = %q, want none", cmd, got)
+			}
+		})
+	}
+	deny := []string{
+		"grep \"a" + bt + "rm x" + bt + "b\" f",
+		"echo \"" + bt + "\" ; rm x",
+		`kratos memory rm 12`,
+		`kratos spec write y`,
+		`kratos memory rm -- --help`,
+	}
+	for _, cmd := range deny {
+		t.Run("deny/"+cmd, func(t *testing.T) {
+			if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "deny" {
+				t.Errorf("%q: decision = %q, want deny", cmd, got)
+			}
+		})
+	}
+}

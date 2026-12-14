@@ -409,6 +409,20 @@ func stripHeredocBodies(command string) string {
 	return strings.Join(out, "\n")
 }
 
+// gateKratosAsksHelp reports whether a kratos command line carries `--help` or
+// `-h` before any `--`: the CLI prints usage for it and runs nothing.
+func gateKratosAsksHelp(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--":
+			return false
+		case "--help", "-h":
+			return true
+		}
+	}
+	return false
+}
+
 // maskQuotedNested is maskQuoted for a command whose double-quoted spans hold
 // substitutions. Text inside a quoted span is blanked, but the code inside a
 // `$(…)` or backtick substitution in that span is a command of its own and
@@ -508,7 +522,7 @@ func (m *nestedMasker) quoted(i int) (int, bool) {
 			j++
 		case c == '\\':
 			for k := j; k < j+2 && k < len(m.s); k++ {
-				if !survivesNestedQuotes(m.s[k]) {
+				if !survivesNestedQuotes(m.s[k]) || (k == j+1 && m.s[k] == '`') {
 					blank = append(blank, k)
 				}
 			}
@@ -713,7 +727,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool, env
 	}
 	switch head {
 	case "kratos":
-		return !(gateKratosReadOnlySubcommandRE.MatchString(strings.Join(args, " ")) || gateOpensPlanPage(body))
+		return !(gateKratosReadOnlySubcommandRE.MatchString(strings.Join(args, " ")) || gateKratosAsksHelp(args) || gateOpensPlanPage(body))
 	case "git":
 		return gitWrites(args, masked)
 	case "sed":
