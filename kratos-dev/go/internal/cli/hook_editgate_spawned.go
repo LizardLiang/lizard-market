@@ -131,8 +131,10 @@ func aresResolveInside(dir, target, root string) (string, bool) {
 
 // aresDirExists reports whether a `cd` operand, already resolved inside the
 // worktree, names a directory on disk. A cd to such a directory cannot fail,
-// so the commands chained after it run in that directory. A relative operand
-// is read against the payload cwd.
+// so a command chained after it with `&&`, `;`, `||` or a newline in the same
+// shell runs in that directory. A subshell, a group, a substitution or a
+// background `&` runs elsewhere. A relative operand is read against the payload
+// cwd.
 func aresDirExists(cwd, operand string) bool {
 	t := strings.TrimSpace(operand)
 	if len(t) >= 2 && (t[0] == '"' || t[0] == '\'') && t[len(t)-1] == t[0] {
@@ -168,8 +170,14 @@ func aresDirOperand(rest string) (string, bool) {
 
 // gateChainBreakRE spots, on a quote-masked command, every construct after
 // which a failed `cd` leaves the next command in the old directory: `;`, `||`,
-// a background `&`, a newline, a subshell or a group.
-var gateChainBreakRE = regexp.MustCompile(`;|\|\||(?:^|[^&>])&(?:[^&]|$)|[\r\n(){}]`)
+// a background `&`, a newline, a subshell, a group or a backtick substitution.
+var gateChainBreakRE = regexp.MustCompile(`;|\|\||(?:^|[^&>])&(?:[^&]|$)|[\r\n(){}` + "`" + `]`)
+
+// gateCdScopeBreakRE spots, on a quote-masked command, every construct that
+// runs a later command in a shell other than the one the `cd` moved: a subshell,
+// a group, a substitution or a background `&`. It does not match `;`, `||` or a
+// newline, which keep the later command in the moved shell.
+var gateCdScopeBreakRE = regexp.MustCompile(`(?:^|[^&>])&(?:[^&]|$)|[(){}` + "`" + `]`)
 
 // gateCdThenAndRE matches a command that opens with `cd <operand> &&`.
 var gateCdThenAndRE = regexp.MustCompile(`^\s*\S+\s+(?:"[^"]*"|'[^']*'|[^\s|&;]+)\s*&&`)
@@ -209,7 +217,8 @@ func aresOwnWorktreeRoot(target, agentID, mission string) string {
 //     is an absolute literal path into the worktree of the payload's own
 //     agentID and either a `cd` to it opens the command (no git command runs
 //     before it and either the rest is one `&&` chain, so a failed `cd` ends it,
-//     or the `cd` target is a directory that exists on disk and cannot fail) or
+//     or the `cd` target is a directory that exists on disk and cannot fail, and
+//     no subshell, group, substitution or background `&` follows) or
 //     the git command carries `-C <that path>` itself;
 //  2. the command gives git no other place to act: every `cd`-like target and
 //     every `git -C` operand is a literal path inside that same worktree, and
@@ -262,8 +271,14 @@ func aresStaysInOwnWorktree(command, cwd, agentID, mission string) bool {
 			if dir, ok = resolve(dir, operand); !ok {
 				return false
 			}
-			if start && gateChainBreakRE.MatchString(maskQuoted(command)) && !aresDirExists(cwd, operand) {
-				return false
+			if start {
+				if aresDirExists(cwd, operand) {
+					if gateCdScopeBreakRE.MatchString(maskQuoted(stripHeredocBodies(command))) {
+						return false
+					}
+				} else if gateChainBreakRE.MatchString(maskQuoted(command)) {
+					return false
+				}
 			}
 			inside = true
 			continue

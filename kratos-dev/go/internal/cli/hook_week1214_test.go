@@ -84,6 +84,9 @@ func TestSendMessageRunningAgentWeek1214(t *testing.T) {
 		{"finished by agent-message", []string{reported}, 201, 10 * time.Second, false, "please also fix the other file", "deny"},
 		{"no launch, stale child", nil, 151, 2 * time.Hour, false, "please also fix the other file", "deny"},
 		{"main transcript unreadable", nil, 151, 10 * time.Second, true, "please also fix the other file", "deny"},
+		{"session restarted after the launch", []string{sessionStartLine("SessionStart:resume", week1214Now.Add(-2*time.Minute))}, 151, 5 * time.Minute, false, "please also fix the other file", "deny"},
+		{"session restarted before the launch", []string{sessionStartLine("SessionStart:resume", week1214Now.Add(-2*time.Hour))}, 151, 10 * time.Second, false, "please also fix the other file", ""},
+		{"few turns, main transcript unreadable", nil, 10, 10 * time.Second, true, "please also fix the other file", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,6 +206,14 @@ func TestAresOwnWorktreeChainWeek1214(t *testing.T) {
 		{"cd target does not exist", "cd \"" + W + "/missing\" && git checkout -- f; git status", true},
 		{"second cd leaves the worktree", "cd \"" + W + "\" && git checkout -- f; cd .. ; git checkout -- g", true},
 		{"cd to the main checkout", "cd \"" + M + "\" && git checkout -- f", true},
+		{"subshell cd then restore", "(cd \"" + W + "\" && true); git checkout -- a.txt", true},
+		{"substitution cd then restore", "$(cd \"" + W + "\" && true) && git checkout -- a.txt", true},
+		{"background after the cd chain", "cd \"" + W + "\" && true & git checkout -- a.txt", true},
+		{"background git after the cd", "cd \"" + W + "\" && git status & git reset --hard", true},
+		{"background then newline", "cd \"" + W + "\" && git status &\ngit checkout -- a.txt", true},
+		{"backtick cd then restore", "`cd \"" + W + "\" && true` && git checkout -- a.txt", true},
+		{"backtick cd, missing target", "`cd \"" + W + "/missing\" && true` && git checkout -- a.txt", true},
+		{"or-list after the restore", "cd \"" + W + "\" && git checkout -- f || git status", false},
 		{"cd to the main checkout, then a semicolon", "cd \"" + M + "\" && git checkout -- f; git status", true},
 	}
 	for _, tc := range cases {
@@ -242,6 +253,7 @@ func TestOdysseusReadOnlyWeek1214(t *testing.T) {
 		`kratos memory add x -h`,
 		"f=a.html; grep -o \"a\\" + bt + ":\\" + bt + "b.\\{15\\}\" $f | head -1",
 		"grep \"a\\" + bt + "b\" f",
+		`C:/tools/kratos.exe spec --help 2>&1 | head -30`,
 	}
 	for _, cmd := range allow {
 		t.Run("allow/"+cmd, func(t *testing.T) {
@@ -256,6 +268,11 @@ func TestOdysseusReadOnlyWeek1214(t *testing.T) {
 		`kratos memory rm 12`,
 		`kratos spec write y`,
 		`kratos memory rm -- --help`,
+		`kratos todo add probe-item --source -h`,
+		`kratos todo add x --source --help`,
+		`kratos pipeline update --feature -h --stage 9 --status complete`,
+		"echo " + bt + "echo \"\\" + bt + "rm x\\" + bt + "\"" + bt,
+		"x=" + bt + "echo \"\\" + bt + "rm -rf build\\" + bt + "\"" + bt,
 	}
 	for _, cmd := range deny {
 		t.Run("deny/"+cmd, func(t *testing.T) {

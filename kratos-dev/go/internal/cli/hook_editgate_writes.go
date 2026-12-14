@@ -409,18 +409,22 @@ func stripHeredocBodies(command string) string {
 	return strings.Join(out, "\n")
 }
 
-// gateKratosAsksHelp reports whether a kratos command line carries `--help` or
-// `-h` before any `--`: the CLI prints usage for it and runs nothing.
+// gateKratosAsksHelp reports whether a kratos command line is a help request:
+// `--help` or `-h` is present before any `--` and no other flag appears. A flag
+// before it may take the help word as its value, so the command then runs.
 func gateKratosAsksHelp(args []string) bool {
+	help := false
 	for _, a := range args {
-		switch a {
-		case "--":
+		switch {
+		case a == "--":
 			return false
-		case "--help", "-h":
-			return true
+		case a == "--help" || a == "-h":
+			help = true
+		case strings.HasPrefix(a, "-"):
+			return false
 		}
 	}
-	return false
+	return help
 }
 
 // maskQuotedNested is maskQuoted for a command whose double-quoted spans hold
@@ -461,7 +465,7 @@ func (m *nestedMasker) code(i int, closer byte) (int, bool) {
 			i += end + 2
 		case c == '"':
 			var ok bool
-			if i, ok = m.quoted(i); !ok {
+			if i, ok = m.quoted(i, closer == '`'); !ok {
 				return len(m.s), false
 			}
 		case c == '$' && i+1 < len(m.s) && m.s[i+1] == '(':
@@ -503,8 +507,10 @@ func survivesNestedQuotes(b byte) bool {
 }
 
 // quoted scans a double-quoted span that opens at i and returns the index after
-// its closing quote.
-func (m *nestedMasker) quoted(i int) (int, bool) {
+// its closing quote. Inside a backtick pair (inTick) bash strips the backslash
+// of an escaped backtick and runs the inner substitution, so that backtick opens
+// a scan of its own.
+func (m *nestedMasker) quoted(i int, inTick bool) (int, bool) {
 	var blank []int
 	j := i + 1
 	for j < len(m.s) {
@@ -518,6 +524,9 @@ func (m *nestedMasker) quoted(i int) (int, bool) {
 		case c == '\\' && j+1 < len(m.s) && m.s[j+1] == '$':
 			// PowerShell reads a backslash as a literal, so `\$(` still opens a
 			// subexpression there. Blank the backslash only; `$(` scans next.
+			blank = append(blank, j)
+			j++
+		case c == '\\' && inTick && j+1 < len(m.s) && m.s[j+1] == '`':
 			blank = append(blank, j)
 			j++
 		case c == '\\':
