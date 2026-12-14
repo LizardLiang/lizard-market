@@ -102,3 +102,31 @@ func TestSendMessageRunningAgentWeek1214(t *testing.T) {
 		})
 	}
 }
+
+// A command the harness moved to the background on a timeout is a task the
+// agent waits on, the same as one started with run_in_background.
+func TestAutoBackgroundedShellTaskWaitsWeek1214(t *testing.T) {
+	now := time.Now()
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	cases := []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"capped, 3 minutes, no notice", []string{bgAutoLine("bk1", ago(3*time.Minute))}, true},
+		{"capped, notice follows", []string{bgAutoLine("bk1", ago(3*time.Minute)), handbackTaskNotificationLineAt("bk1", "completed", ago(time.Minute))}, false},
+		{"capped, 31 minutes", []string{bgAutoLine("bk1", ago(31*time.Minute))}, false},
+		{"capped, hand-back after the start", []string{bgAutoLine("bk1", ago(3*time.Minute)), bgHandbackLine(ago(time.Minute))}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "agent.jsonl")
+			if err := os.WriteFile(p, []byte(strings.Join(c.lines, "\n")+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := hasOutstandingShellTask(p, now); got != c.want {
+				t.Fatalf("hasOutstandingShellTask = %v, want %v", got, c.want)
+			}
+		})
+	}
+}

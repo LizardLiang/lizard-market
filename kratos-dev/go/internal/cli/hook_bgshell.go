@@ -28,12 +28,12 @@ type bgShellLine struct {
 // background shell task that started and has neither a <task-notification> nor
 // a TaskStop/KillShell call after it. A task is not outstanding when it is
 // older than handbackStallTimeout, when its start carries no parseable
-// timestamp, when a SubagentHandback call follows the newest open task's start,
-// or when every open task was auto-backgrounded by the harness on a command
-// timeout (the start result carries timedOutAfterMs or subagentCapApplied)
-// rather than started with run_in_background. A server started on purpose with
-// run_in_background that never notifies keeps the wait open for up to
-// handbackStallTimeout; this hook does not detect it.
+// timestamp, or when a SubagentHandback call follows the newest open task's
+// start. A task the harness moved to the background on a command timeout counts
+// the same as one started with run_in_background: the harness sends a
+// <task-notification> for both. A server started on purpose that never notifies
+// keeps the wait open for up to handbackStallTimeout; this hook does not detect
+// it.
 func hasOutstandingShellTask(path string, now time.Time) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -42,9 +42,8 @@ func hasOutstandingShellTask(path string, now time.Time) bool {
 	defer f.Close()
 
 	type startInfo struct {
-		at   time.Time
-		seq  int
-		auto bool
+		at  time.Time
+		seq int
 	}
 	started := map[string]startInfo{}
 	done := map[string]bool{}
@@ -94,12 +93,10 @@ func hasOutstandingShellTask(path string, now time.Time) bool {
 		case "user":
 			var res struct {
 				BackgroundTaskID string `json:"backgroundTaskId"`
-				TimedOutAfterMs  int    `json:"timedOutAfterMs"`
-				SubagentCap      bool   `json:"subagentCapApplied"`
 			}
 			if json.Unmarshal(e.ToolUseResult, &res) == nil && res.BackgroundTaskID != "" {
 				if ts, ok := parseHandbackTimestamp(e.Timestamp); ok {
-					started[res.BackgroundTaskID] = startInfo{at: ts, seq: seq, auto: res.TimedOutAfterMs > 0 || res.SubagentCap}
+					started[res.BackgroundTaskID] = startInfo{at: ts, seq: seq}
 				}
 			}
 			if e.Message == nil {
@@ -123,7 +120,7 @@ func hasOutstandingShellTask(path string, now time.Time) bool {
 	if sc.Err() != nil {
 		return false
 	}
-	open, newest, explicit := false, -1, false
+	open, newest := false, -1
 	for id, st := range started {
 		if done[id] || now.Sub(st.at) >= handbackStallTimeout {
 			continue
@@ -132,11 +129,8 @@ func hasOutstandingShellTask(path string, now time.Time) bool {
 		if st.seq > newest {
 			newest = st.seq
 		}
-		if !st.auto {
-			explicit = true
-		}
 	}
-	return open && explicit && handbackSeq < newest
+	return open && handbackSeq < newest
 }
 
 // bgShellNotified marks every task named by a <task-notification> in text,

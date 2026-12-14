@@ -98,11 +98,11 @@ func TestHasOutstandingShellTask(t *testing.T) {
 		{"both ended", []string{bgRunningLine("bk1", ago(3*time.Minute)), bgRunningLine("bk2", ago(2*time.Minute)), handbackTaskNotificationLineAt("bk1", "completed", ago(time.Minute)), handbackTaskNotificationLineAt("bk2", "failed", ago(time.Minute))}, false},
 		{"TaskStop call", []string{bgRunningLine("bk1", ago(2*time.Minute)), bgStopLine("TaskStop", "task_id", "bk1", ago(time.Minute))}, false},
 		{"KillShell call", []string{bgRunningLine("bk1", ago(2*time.Minute)), bgStopLine("KillShell", "shell_id", "bk1", ago(time.Minute))}, false},
-		{"auto-backgrounded on timeout is not a wait", []string{bgAutoLine("bk1", ago(time.Minute))}, false},
-		{"timedOutAfterMs alone marks auto", []string{bgStartLineWith("bk1", "moved", ago(time.Minute), map[string]any{"timedOutAfterMs": 120000})}, false},
-		{"subagentCapApplied alone marks auto", []string{bgStartLineWith("bk1", "moved", ago(time.Minute), map[string]any{"subagentCapApplied": true})}, false},
+		{"auto-backgrounded on timeout is a wait", []string{bgAutoLine("bk1", ago(time.Minute))}, true},
+		{"timedOutAfterMs alone is a wait", []string{bgStartLineWith("bk1", "moved", ago(time.Minute), map[string]any{"timedOutAfterMs": 120000})}, true},
+		{"subagentCapApplied alone is a wait", []string{bgStartLineWith("bk1", "moved", ago(time.Minute), map[string]any{"subagentCapApplied": true})}, true},
 		{"explicit and auto open together", []string{bgRunningLine("bk1", ago(3*time.Minute)), bgAutoLine("bk2", ago(2*time.Minute))}, true},
-		{"explicit one ended, auto one open", []string{bgRunningLine("bk1", ago(3*time.Minute)), bgAutoLine("bk2", ago(2*time.Minute)), handbackTaskNotificationLineAt("bk1", "completed", ago(time.Minute))}, false},
+		{"explicit one ended, auto one open", []string{bgRunningLine("bk1", ago(3*time.Minute)), bgAutoLine("bk2", ago(2*time.Minute)), handbackTaskNotificationLineAt("bk1", "completed", ago(time.Minute))}, true},
 		{"hand-back attempt after the start", []string{bgRunningLine("bk1", ago(3*time.Minute)), bgHandbackLine(ago(time.Minute))}, false},
 		{"hand-back attempt before the start", []string{bgHandbackLine(ago(3 * time.Minute)), bgRunningLine("bk1", ago(time.Minute))}, true},
 		{"older than the stall timeout", []string{bgRunningLine("bk1", ago(45*time.Minute))}, false},
@@ -181,12 +181,12 @@ func TestAresStopAllowsBackgroundShellWait(t *testing.T) {
 		}
 	})
 
-	t.Run("auto-backgrounded task: checks run", func(t *testing.T) {
+	t.Run("auto-backgrounded task: exempt", func(t *testing.T) {
 		root := t.TempDir()
 		main := writeHandbackTranscript(t, "sessBG5", "aresBG5", bgAutoLine("bk1", now.Add(-10*time.Minute)))
 		in := strings.Replace(payload(root, "sessBG5", "aresBG5", main), "Waiting for the full vitest suite to finish.", "All tasks complete. I changed hook.go.", 1)
-		if resp := runSubagentStop(t, in); resp.allowed() {
-			t.Fatal("expected block: an auto-backgrounded task is not a wait")
+		if resp := runSubagentStop(t, in); !resp.allowed() {
+			t.Fatal("expected allow: an auto-backgrounded task is a wait")
 		}
 	})
 
