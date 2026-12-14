@@ -509,7 +509,7 @@ func survivesNestedQuotes(b byte) bool {
 // quoted scans a double-quoted span that opens at i and returns the index after
 // its closing quote. Inside a backtick pair (inTick) bash strips the backslash
 // of an escaped backtick and runs the inner substitution. The escaped closer is
-// not recognised, so the scan ends unbalanced and the rest stays unmasked, the
+// not recognized, so the scan ends unbalanced and the rest stays unmasked, the
 // stricter reading.
 func (m *nestedMasker) quoted(i int, inTick bool) (int, bool) {
 	var blank []int
