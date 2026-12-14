@@ -1563,13 +1563,13 @@ func subagentStopCmd() *cobra.Command {
 						debugLog("ares-stop: async wait, %d children outstanding", len(st.Missing))
 						return outputSubagentOK()
 					}
-					// A background shell task Ares started with
-					// run_in_background wakes it with a <task-notification>
-					// when it ends, so a stop while one is running is a wait.
-					// The wait ends at handbackStallTimeout, at a hand-back
-					// attempt, or when every open task was auto-backgrounded
-					// by a command timeout; a deliberately started server
-					// that never notifies is not detected by this hook.
+					// A background shell task, started with run_in_background
+					// or moved there by the harness on a command timeout, wakes
+					// Ares with a <task-notification> when it ends, so a stop
+					// while one is running is a wait. The wait ends at
+					// handbackStallTimeout or at a hand-back attempt; a
+					// deliberately started server that never notifies is not
+					// detected by this hook.
 					if hasOutstandingShellTask(p, handbackNow()) {
 						debugLog("ares-stop: background shell task outstanding")
 						return outputSubagentOK()
