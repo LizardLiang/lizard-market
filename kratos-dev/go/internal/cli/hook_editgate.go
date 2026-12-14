@@ -1594,8 +1594,8 @@ func irisResumeReason(n int) string {
 // gateAgentRunning reports whether this session launched the agent, no
 // hand-back or task-notification has named it, and its transcript has an entry
 // newer than handbackStallTimeout. A launch older than the latest session start
-// of the main transcript counts as dead: a restart kills async children without
-// a notification. Any read failure counts as not running.
+// of the main transcript whose child wrote nothing since counts as dead: a
+// restart kills async children without a notification. Any read failure counts as not running.
 func gateAgentRunning(input preToolUseInput, to string) bool {
 	if !gateAgentIDRE.MatchString(to) || input.TranscriptPath == "" {
 		return false
@@ -1606,7 +1606,9 @@ func gateAgentRunning(input preToolUseInput, to string) bool {
 	}
 	if restart, restarted := latestSessionStart(input.TranscriptPath); restarted {
 		if at, ok := launchedAt[to]; ok && at.Before(restart) {
-			return false
+			if end, ok := childLastTimestamp(subagentTranscriptPath(input.TranscriptPath, input.SessionID, to)); ok && end.Before(restart) {
+				return false
+			}
 		}
 	}
 	last, ok := childLastTimestamp(subagentTranscriptPath(input.TranscriptPath, input.SessionID, to))

@@ -85,6 +85,7 @@ func TestSendMessageRunningAgentWeek1214(t *testing.T) {
 		{"no launch, stale child", nil, 151, 2 * time.Hour, false, "please also fix the other file", "deny"},
 		{"main transcript unreadable", nil, 151, 10 * time.Second, true, "please also fix the other file", "deny"},
 		{"session restarted after the launch", []string{sessionStartLine("SessionStart:resume", week1214Now.Add(-2*time.Minute))}, 151, 5 * time.Minute, false, "please also fix the other file", "deny"},
+		{"session restarted, child wrote after it", []string{sessionStartLine("SessionStart:resume", week1214Now.Add(-20*time.Minute))}, 151, 10 * time.Second, false, "please also fix the other file", ""},
 		{"session restarted before the launch", []string{sessionStartLine("SessionStart:resume", week1214Now.Add(-2*time.Hour))}, 151, 10 * time.Second, false, "please also fix the other file", ""},
 		{"few turns, main transcript unreadable", nil, 10, 10 * time.Second, true, "please also fix the other file", ""},
 	}
