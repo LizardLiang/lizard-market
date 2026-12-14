@@ -685,7 +685,7 @@ func editGateDecisionRest(input preToolUseInput, extra gateToolExtra, ledger map
 	// 4b. Resumed agent. An inline Iris resuming a long-lived agent through
 	//     SendMessage pays for that agent's whole context every round.
 	if input.ToolName == "SendMessage" {
-		if god == "iris" && !isGateControlMessage(extra.Message) {
+		if god == "iris" && !isGateControlMessage(extra.Message) && !gateAgentRunning(input, extra.To) {
 			if n := gateAgentTurns(input, extra.To); n > gateMaxResumeTurns {
 				return editGateResult{Decision: "deny", Reason: irisResumeReason(n)}
 			}
@@ -1589,6 +1589,21 @@ var gateAgentIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func irisResumeReason(n int) string {
 	return "This agent holds " + strconv.Itoa(n) + " turns of context. Spawn a fresh agent with the results file."
+}
+
+// gateAgentRunning reports whether this session launched the agent, no
+// hand-back or task-notification has named it, and its transcript has an entry
+// newer than handbackStallTimeout. Any read failure counts as not running.
+func gateAgentRunning(input preToolUseInput, to string) bool {
+	if !gateAgentIDRE.MatchString(to) || input.TranscriptPath == "" {
+		return false
+	}
+	launched, finished, _, _, _, err := scanHandbackTranscript(input.TranscriptPath)
+	if err != nil || !launched[to] || finished[to] {
+		return false
+	}
+	last, ok := childLastTimestamp(subagentTranscriptPath(input.TranscriptPath, input.SessionID, to))
+	return ok && handbackNow().Sub(last) < handbackStallTimeout
 }
 
 // gateAgentTurns counts the turns in a spawned agent's transcript: distinct
