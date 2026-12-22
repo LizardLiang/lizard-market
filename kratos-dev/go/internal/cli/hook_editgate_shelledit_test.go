@@ -75,6 +75,9 @@ func TestIrisShellEditDenied(t *testing.T) {
 		{"Bash", `node -e "const fs=require('fs');fs.writeFileSync('x',fs.readFileSync('x','utf8').replace('a','b'))"`},
 		{"Bash", "node <<'EOF'\nconst fs=require('fs')\nfs.writeFileSync('x', `${fs.readFileSync('x')}`.replace('a','b'))\nEOF"},
 		{"Bash", "cat <<'EOF' | python3\nopen('x','a').write(s.replace('a','b'))\nEOF"},
+		{"PowerShell", "@'\nq.write_text(q.read_text().replace('a','b'))\n'@ | python -"},
+		{"Bash", "node -e \"fs.writeFileSync('x', `${s}`.replace('a','b'))\""},
+		{"Bash", `echo x > $(pwd)/x.go; sed -i 's/a/b/' src/x.go`},
 	}
 	for _, tc := range cases {
 		res := irisShellDecision(t, tc.tool, tc.command, irisLedger())
@@ -132,6 +135,19 @@ func TestIrisShellEditPasses(t *testing.T) {
 		{"PowerShell", `[IO.File]::WriteAllText('` + shellEditScratch + `/a.txt', 'x')`},
 		{"PowerShell", `sc query Spooler`},
 		{"PowerShell", `sc.exe stop Spooler`},
+		// a later command's -c or -e is not the script
+		{"Bash", `python build.py; grep -c "s.replace(x).write_text(" a.py`},
+		{"Bash", `node --test && grep -rn -e 'writeFileSync(p, s.replace(' src`},
+		// a substitution inside a redirect target
+		{"Bash", `echo x >> build-$(date +%F).log`},
+		{"Bash", "echo x > run-`date +%s`.log"},
+		// comments, service verbs, common parameters
+		{"Bash", `echo done # next: a > b`},
+		{"PowerShell", `sc qfailure Spooler`},
+		{"PowerShell", `sc sdshow Spooler`},
+		{"PowerShell", `sc pause Spooler`},
+		{"PowerShell", `Get-Process | Out-File -ErrorAction Stop run.log`},
+		{"PowerShell", "@'\nprint('a'.replace('a','b'))\n'@ | python -"},
 		// scripts that only generate or only read
 		{"Bash", `python -c "open('data.json','w').write('{}')"`},
 		{"Bash", `python -c "print(open('x').read().replace('a','b'))"`},

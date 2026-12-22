@@ -21,9 +21,28 @@ var (
 	// gatePSFileWriters write the file they name.
 	gatePSFileWriters = map[string]bool{"set-content": true, "add-content": true, "out-file": true}
 	// gatePSWriterValueParams are their parameters that take the next word.
-	gatePSWriterValueParams = map[string]bool{"-encoding": true, "-value": true, "-width": true, "-inputobject": true, "-stream": true, "-delimiter": true}
+	gatePSWriterValueParams = map[string]bool{
+		"-encoding": true, "-value": true, "-width": true, "-inputobject": true, "-stream": true, "-delimiter": true,
+		"-erroraction": true, "-ea": true, "-warningaction": true, "-wa": true, "-informationaction": true,
+		"-errorvariable": true, "-ev": true, "-warningvariable": true, "-outvariable": true, "-ov": true,
+		"-outbuffer": true, "-pipelinevariable": true, "-filter": true, "-include": true, "-exclude": true, "-credential": true,
+	}
 	// gateServiceVerbs mark `sc` as the Windows service tool, not Set-Content.
-	gateServiceVerbs = map[string]bool{"query": true, "queryex": true, "qc": true, "start": true, "stop": true, "config": true, "create": true, "delete": true, "description": true, "failure": true}
+	gateServiceVerbs = map[string]bool{
+		"query": true, "queryex": true, "qc": true, "start": true, "stop": true, "pause": true, "continue": true,
+		"interrogate": true, "control": true, "config": true, "create": true, "delete": true, "description": true,
+		"qdescription": true, "failure": true, "qfailure": true, "failureflag": true, "qfailureflag": true,
+		"sdshow": true, "sdset": true, "sidtype": true, "qsidtype": true, "privs": true, "qprivs": true,
+		"triggerinfo": true, "qtriggerinfo": true, "enumdepend": true, "getdisplayname": true, "getkeyname": true,
+		"showsid": true, "lock": true, "querylock": true, "boot": true,
+	}
+	// gateSubstTargetRE finds a redirect target that runs into a substitution.
+	// Flattening would cut it there and leave only the literal prefix.
+	gateSubstTargetRE = regexp.MustCompile("(>>?[ \t]*\"?[^\\s;&|<>()\"'`$]+)(\\$\\(|`)")
+	// gateCommentRE is the start of a shell comment in quote-masked text.
+	gateCommentRE = regexp.MustCompile(`(?:^|\s)#`)
+	// gateScriptPipeRE is what follows a here-string that a script reads.
+	gateScriptPipeRE = regexp.MustCompile(`(?i)^\s*\|\s*(?:python[\d.]*|py|node|nodejs)\b`)
 
 	gatePSFileCallRE   = regexp.MustCompile(`(?i)\[(?:System\.)?IO\.File\]::(?:WriteAllText|WriteAllLines|AppendAllText)\(`)
 	gatePSLiteralArgRE = regexp.MustCompile(`^\s*(?:'([^'$]*)'|"([^"$]*)")`)
@@ -51,6 +70,11 @@ func irisShellEdit(tool, command string) (found bool) {
 
 func shellEditsFile(tool, command string) bool {
 	if tool == "PowerShell" {
+		for _, loc := range gatePSHereStringRE.FindAllStringIndex(command, -1) {
+			if gateScriptPipeRE.MatchString(command[loc[1]:]) && scriptRewrites(command[loc[0]:loc[1]]) {
+				return true
+			}
+		}
 		command = gatePSHereStringRE.ReplaceAllString(command, "''")
 	}
 	stripped, docs := splitHeredocs(command)
@@ -65,6 +89,7 @@ func shellEditsFile(tool, command string) bool {
 
 	// `&>` is one redirect, not a background `&` followed by `>`.
 	text := strings.ReplaceAll(stripped, "&>", " >")
+	text = gateSubstTargetRE.ReplaceAllString(text, "${1}$${SUB}${2}")
 	segs, flatRaw, flatMasked := flattenShellSegments(text)
 	// Where each segment starts in text, read before substitution changes it.
 	starts := make(map[int]int, len(segs))
@@ -106,7 +131,14 @@ func shellEditsFile(tool, command string) bool {
 			return true
 		}
 		if start, known := starts[seg.end]; known && gateScriptHeadRE.MatchString(head) {
-			if script, ok := inlineScript(head, text[start:]); ok && scriptRewrites(script) {
+			// The segment alone, so a later command's -c is not read as the
+			// script. A substitution inside double quotes cuts the segment
+			// mid-quote; then the rest of the command is all there is.
+			code := text[start:seg.end]
+			if _, closed := gateShellWords(code); !closed {
+				code = text[start:]
+			}
+			if script, ok := inlineScript(head, code); ok && scriptRewrites(script) {
 				return true
 			}
 		}
@@ -166,6 +198,9 @@ func writesDisallowed(targets []string) bool {
 // redirectsToFile reports a stdout redirect into a file. stderr plumbing, a
 // variable target and a substitution the gate cannot read pass.
 func redirectsToFile(raw, masked string) bool {
+	if loc := gateCommentRE.FindStringIndex(masked); loc != nil {
+		masked = masked[:loc[0]]
+	}
 	for _, m := range gateRedirectTargetRE.FindAllStringSubmatchIndex(masked, -1) {
 		if m[2] < 0 {
 			continue
@@ -389,8 +424,8 @@ func psFileCallWrites(command string) bool {
 	return false
 }
 
-// scriptRewrites reports a script that replaces text and writes a file. A
-// script that only generates or only reads is not an edit.
+// scriptRewrites reports a script that holds both a text replacement and a file
+// write, whatever file it writes. A script with only one of the two passes.
 func scriptRewrites(script string) bool {
 	return gateTextReplaceRE.MatchString(script) && gateScriptWriteRE.MatchString(script)
 }
