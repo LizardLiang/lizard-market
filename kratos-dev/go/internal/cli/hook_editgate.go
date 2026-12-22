@@ -23,7 +23,9 @@ import (
 //	           retired hooks/plan-mode-guard.cjs, which could only ever see a
 //	           *spawned* Odysseus because it keyed off agent_type)
 //	iris     — at most two distinct project source files per user turn, then
-//	           the third is denied with the kratos:ares spawn template
+//	           the third is denied with the kratos:ares spawn template; a shell
+//	           command that authors or edits a file is denied
+//	           (hook_editgate_shelledit.go)
 //
 // Everything else fails open: a spawned subagent other than Odysseus, a session
 // with no ledger, an unparseable ledger, no recorded god, a god with no rule, a
@@ -813,13 +815,19 @@ func odysseusShellDecision(c, root string) (res editGateResult) {
 	return editGateResult{Decision: "deny", Reason: odysseusBashDenyReason}
 }
 
-// irisGate caps distinct project source files per user turn. Allows are silent
-// — the gate never widens Iris's permissions, it only denies the third file.
+// irisGate caps distinct project source files per user turn and denies a shell
+// command that edits a file. Allows are silent — the gate never widens Iris's
+// permissions.
 func irisGate(input preToolUseInput, ledger map[string]any) editGateResult {
 	switch input.ToolName {
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
+	case "Bash", "PowerShell":
+		// Builds, tests, git and reads pass (hook_editgate_shelledit.go).
+		if irisShellEdit(input.ToolName, input.ToolInput.Command) {
+			return editGateResult{Decision: "deny", Reason: irisShellEditDenyReason}
+		}
+		return editGateResult{}
 	default:
-		// Bash is never gated for Iris: she runs builds, tests and git.
 		return editGateResult{}
 	}
 

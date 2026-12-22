@@ -347,8 +347,19 @@ func isReadOnlyShellCommand(command string) bool {
 // not commands. The opener line stays, so `cat > file <<'EOF'` still shows its
 // redirect and `python - <<'EOF'` still shows its interpreter.
 func stripHeredocBodies(command string) string {
+	stripped, _ := splitHeredocs(command)
+	return stripped
+}
+
+// heredoc is one here-document: the line that opens it and its body.
+type heredoc struct{ opener, body string }
+
+// splitHeredocs is stripHeredocBodies plus the bodies it found, a body the
+// shell expands (and the stripped text therefore keeps) included.
+func splitHeredocs(command string) (string, []heredoc) {
+	var docs []heredoc
 	if !strings.Contains(command, "<<") {
-		return command
+		return command, docs
 	}
 	lines := strings.Split(command, "\n")
 	out := make([]string, 0, len(lines))
@@ -393,6 +404,7 @@ func stripHeredocBodies(command string) string {
 		if end < 0 {
 			continue
 		}
+		docs = append(docs, heredoc{opener: line, body: strings.Join(lines[i+1:end], "\n")})
 		if m[3] != "" {
 			expands := false
 			for _, b := range lines[i+1 : end] {
@@ -406,7 +418,7 @@ func stripHeredocBodies(command string) string {
 		}
 		i = end
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(out, "\n"), docs
 }
 
 // gateKratosAsksHelp reports whether a kratos command line is a help request:

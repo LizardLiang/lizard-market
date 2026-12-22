@@ -508,7 +508,7 @@ func TestEditGateDecisions(t *testing.T) {
 			want:    "",
 		},
 		{
-			name:    "bash never gated for iris",
+			name:    "bash that edits no file allowed for iris",
 			payload: payloadJSON(map[string]any{"session_id": "sess-1", "cwd": "C:/repo", "tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}}),
 			ledger:  irisLedger("C:/repo/src/a.ts", "C:/repo/src/b.ts"),
 			want:    "",
