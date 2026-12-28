@@ -26,11 +26,7 @@ var gateScratchRoots = func() []string {
 
 // gatePlainDashCRE matches `git -C <path> <subcommand> …` with <path> one plain
 // word.
-var gatePlainDashCRE = regexp.MustCompile("^\\s*git[ \t]+-C[ \t]+([^ \t~*?\\[]+)[ \t]+[a-z]")
-
-// gateUnreadableChars quote, escape or expand a word. The operand scan splits on
-// spaces, so with one of them it can miss a `-C` or a `cd`.
-const gateUnreadableChars = "'\"\\$`"
+var gatePlainDashCRE = regexp.MustCompile("^\\s*git[ \t]+-C[ \t]+([^ \t\"'$\\\\~*?\\[]+)[ \t]+[a-z]")
 
 // gateShellJoinChars are the characters that can add a second command to a line.
 const gateShellJoinChars = ";&|<>()$`{}\r\n"
@@ -60,12 +56,11 @@ func gateScratchDir(dir string) (resolved, root string, ok bool) {
 }
 
 // gateScratchCopy reports that the git commands of a command act on a throwaway
-// copy. A command with a character from gateUnreadableChars never qualifies.
-// Two forms qualify: the whole command is one plain `git -C <scratch path> …`,
-// or the payload cwd is inside a scratch root and every `cd` and `git -C`
+// copy. Two forms qualify: the whole command is one plain `git -C <scratch path>
+// …`, or the payload cwd is inside a scratch root and every `cd` and `git -C`
 // operand stays inside it.
 func gateScratchCopy(command, cwd string) bool {
-	if strings.ContainsAny(command, gateUnreadableChars) || gateGitRedirectsTreeRE.MatchString(command) {
+	if gateGitRedirectsTreeRE.MatchString(command) {
 		return false
 	}
 	trimmed := strings.TrimSpace(command)

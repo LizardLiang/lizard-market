@@ -31,7 +31,7 @@ import (
 
 // aresGitDenyReason is the deny text for a forbidden git form in an Ares
 // subagent.
-const aresGitDenyReason = "Ares never runs git stash/checkout/switch/restore/clean or a hard reset outside its own .claude/worktrees/agent-<id>/ checkout, which it reaches with one cd \"<absolute own worktree>\" && ... chain or git -C <absolute own worktree> ..., except git restore --staged with explicit file paths: worktrees share one stash list and the user's dirty files are off-limits. Baseline = copy the files to the scratchpad or use a temporary worktree (git worktree add). Creating a branch (checkout -b / switch -c) is allowed. In a throwaway copy under the OS temp directory or the session scratchpad, run it as one whole command: git -C <absolute plain path> ... (no quote, backslash, $ or backtick anywhere in the command; stash stays denied)."
+const aresGitDenyReason = "Ares never runs git stash/checkout/switch/restore/clean or a hard reset outside its own .claude/worktrees/agent-<id>/ checkout, which it reaches with one cd \"<absolute own worktree>\" && ... chain or git -C <absolute own worktree> ..., except git restore --staged with explicit file paths: worktrees share one stash list and the user's dirty files are off-limits. Baseline = copy the files to the scratchpad or use a temporary worktree (git worktree add). Creating a branch (checkout -b / switch -c) is allowed. In a throwaway copy under the OS temp directory or the session scratchpad, run it as one whole command: git -C <absolute plain path> ... (no quotes or variables in the path; stash stays denied)."
 
 // aresHookBypassDenyReason is the deny text for a commit that skips the
 // project's own hooks.
@@ -509,7 +509,7 @@ const readOnlyChildMarker = "WORKING TREE IS READ-ONLY"
 
 // readOnlyChildDenyReason is the deny text for a mutating git form in a
 // read-only review child.
-const readOnlyChildDenyReason = "This agent's prompt declares the working tree read-only (Hermes review child or validator). git checkout/switch/reset/stash/clean/restore are not available here; inspect with git show <rev>:<path>, git diff and git log instead. In a throwaway copy under the OS temp directory or the session scratchpad, run it as one whole command: git -C <absolute plain path> ... (no quote, backslash, $ or backtick anywhere in the command; stash stays denied)."
+const readOnlyChildDenyReason = "This agent's prompt declares the working tree read-only (Hermes review child or validator). git checkout/switch/reset/stash/clean/restore are not available here; inspect with git show <rev>:<path>, git diff and git log instead. In a throwaway copy under the OS temp directory or the session scratchpad, run it as one whole command: git -C <absolute plain path> ... (no quotes or variables in the path; stash stays denied)."
 
 // gateMutatingGitRE matches the git forms a read-only child may not run, on
 // the effective text of one segment. Unlike the Ares rule, branch creation is
