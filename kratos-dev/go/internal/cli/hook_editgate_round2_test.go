@@ -235,7 +235,7 @@ func TestOdysseusBashClassification(t *testing.T) {
 				// classifier read it*, not because some earlier branch fell
 				// open. "No decision" alone cannot tell the two apart, now
 				// that a permitted command no longer answers "allow".
-				if !isPlanModeKratosCommand(tc.cmd) && !isReadOnlyShellCommand(tc.cmd) {
+				if !isPlanModeKratosCommand(tc.cmd, "") && !isReadOnlyShellCommand(tc.cmd) {
 					t.Errorf("command %q is not classified read-only by either rule", tc.cmd)
 				}
 			})

@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -141,17 +142,52 @@ var gateKratosSubcommandRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
 // kratosSubcommandPasses judges the arguments of a kratos command, quotes
 // removed. The subcommand is the first argument that is not a flag. A command
 // with no argument does not pass; `kratos $(…)` and `kratos {…}` reach here so.
-func kratosSubcommandPasses(args []string) bool {
-	for _, a := range args {
+func kratosSubcommandPasses(args []string, root string) bool {
+	for i, a := range args {
 		if strings.HasPrefix(a, "-") {
 			if !gateKratosRootFlags[a] {
 				return false
 			}
 			continue
 		}
-		return gateKratosSubcommandRE.MatchString(a) && !gateKratosSetupSubcommands[strings.ToLower(a)]
+		name := strings.ToLower(a)
+		return gateKratosSubcommandRE.MatchString(a) && !gateKratosSetupSubcommands[name] &&
+			kratosDestinationPasses(name, args[i+1:], root)
 	}
 	return len(args) > 0
+}
+
+// kratosDestinationPasses judges the commands that write a file at a path the
+// caller names: that path must be a planning artifact, as for Write and Edit.
+func kratosDestinationPasses(subcommand string, rest []string, root string) bool {
+	switch subcommand {
+	case "template":
+		// `template copy <name> <dest>`; any other shape hides which word is dest.
+		if !slices.Contains(rest, "copy") {
+			return true
+		}
+		return len(rest) == 3 && rest[0] == "copy" && !strings.HasPrefix(rest[1], "-") && isPlanningArtifactPath(rest[2], root)
+	case "spec":
+		// `spec export --out <path>`; without the flag the export stays in the
+		// Kratos state directory.
+		for i, a := range rest {
+			dest, found := strings.CutPrefix(a, "--out=")
+			if a == "--out" {
+				found = true
+				if i+1 < len(rest) {
+					dest = rest[i+1]
+				}
+			}
+			if found && !isPlanningArtifactPath(dest, root) {
+				return false
+			}
+		}
+	case "hermes-list":
+		// `check --file` rewrites a review checklist, never a planning artifact.
+		return !slices.Contains(rest, "check") ||
+			!slices.ContainsFunc(rest, func(a string) bool { return a == "--file" || strings.HasPrefix(a, "--file=") })
+	}
+	return true
 }
 
 // Any shell metacharacter disqualifies a kratos command. This is what makes it
@@ -854,7 +890,7 @@ func odysseusShellDecision(c, root string) (res editGateResult) {
 			res = editGateResult{Decision: "deny", Reason: odysseusClassifierFailedReason}
 		}
 	}()
-	if isPlanModeKratosCommand(c) {
+	if isPlanModeKratosCommand(c, root) {
 		return editGateResult{}
 	}
 	reason := odysseusBashDenyReason
@@ -1103,7 +1139,7 @@ func stripSafeFallbacks(command string) string {
 // <subcommand> …` with no shell metacharacter outside quotes, so argument text
 // (a slug title, a --project path, a record-agent description containing "&")
 // is inert by construction.
-func isPlanModeKratosCommand(command string) bool {
+func isPlanModeKratosCommand(command, root string) bool {
 	trimmed := stripSafeFallbacks(command)
 	if trimmed == "" || gateShellMetaRE.MatchString(maskQuoted(trimmed)) {
 		return false
@@ -1118,7 +1154,7 @@ func isPlanModeKratosCommand(command string) bool {
 		return false
 	}
 	// The head is replaced so a quoted path with spaces does not split.
-	return kratosSubcommandPasses(gateSegmentTokens("kratos " + m[4])[1:])
+	return kratosSubcommandPasses(gateSegmentTokens("kratos " + m[4])[1:], root)
 }
 
 // shellSegment is one command a shell would run on its own, with a quote mask

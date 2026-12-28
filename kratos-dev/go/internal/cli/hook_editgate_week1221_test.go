@@ -385,7 +385,46 @@ func TestOdysseusKratosCommandsWeek1221(t *testing.T) {
 	}
 	// The gate denies known writes only, so an unknown program passes it. Such
 	// a program is still not taken for the kratos binary.
-	if isPlanModeKratosCommand("/tmp/evil/notkratos query") {
+	if isPlanModeKratosCommand("/tmp/evil/notkratos query", "") {
 		t.Error("notkratos is taken for the kratos binary")
+	}
+}
+
+// A kratos command that writes a file at a path the caller names passes only
+// when plan mode may write that path.
+func TestOdysseusKratosDestinationsWeek1221(t *testing.T) {
+	allow := []string{
+		"kratos template copy plan .claude/.Arena/tactical-plans/x.md",
+		"kratos template copy plan /repo/.claude/.Arena/flows/a.md",
+		"kratos spec export", "kratos spec export --format md",
+		"kratos spec export --out .claude/.Arena/flows/a.md --format md",
+		"kratos spec export --out=.claude/feature/f/spec-delta/c.md",
+		"kratos template get plan", "kratos template list", "kratos hermes-list check T1",
+		"kratos hermes-list show --file /x/hermes-checklist.json",
+		"kratos template copy plan src/main.go --help",
+	}
+	for _, cmd := range allow {
+		if got := odysseusShellDecisionIn(t, "Bash", "/repo", cmd); got != "" {
+			t.Errorf("%q: decision = %q, want none", cmd, got)
+		}
+	}
+	deny := []string{
+		"kratos template copy plan src/main.go",
+		"/home/u/.kratos/bin/kratos.exe template copy plan /repo/src/main.go",
+		"kratos template copy plan .claude/.Arena/tactical-plans/../../../src/main.go",
+		"kratos template copy plan /other/.claude/.Arena/flows/a.md",
+		"kratos template --verbose copy plan src/main.go",
+		"cd /repo && kratos template copy plan src/main.go",
+		"kratos spec export --out src/main.go", "kratos spec export --out=src/main.go",
+		"kratos spec --arena-root /x export --out src/main.go",
+		"kratos spec export --out .claude/.Arena/flows/a.md --out src/main.go",
+		"kratos spec export --out", `kratos spec export --out ""`,
+		"kratos spec export --out $(echo src/main.go)",
+		"kratos hermes-list check T1 --file package.json", "kratos hermes-list check T1 --file=package.json",
+	}
+	for _, cmd := range deny {
+		if got := odysseusShellDecisionIn(t, "Bash", "/repo", cmd); got != "deny" {
+			t.Errorf("%q: decision = %q, want deny", cmd, got)
+		}
 	}
 }

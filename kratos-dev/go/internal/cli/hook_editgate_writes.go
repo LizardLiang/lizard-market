@@ -798,7 +798,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool, env
 	}
 	switch head {
 	case "kratos":
-		return !(kratosSubcommandPasses(args) || gateKratosAsksHelp(args))
+		return !(kratosSubcommandPasses(args, env.root) || gateKratosAsksHelp(args))
 	case "git":
 		return gitWrites(args, masked)
 	case "sed":
