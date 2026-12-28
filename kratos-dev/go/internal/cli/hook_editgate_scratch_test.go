@@ -72,6 +72,13 @@ func TestGitRulesPassInScratchCopies(t *testing.T) {
 		{"cwd in the scratchpad, cd to the real checkout", S, "cd " + R + " && git checkout main", true},
 		{"cwd in the scratchpad, -C the real checkout", S, "git -C " + R + " reset --hard", true},
 		{"cwd in the scratchpad, GIT_DIR", S, "GIT_DIR=" + R + "/.git git checkout main", true},
+		{"a quoted -c value before -C the real checkout", S, `git -c "user.name=a b" -C ` + R + " reset --hard", true},
+		{"a quoted word anywhere in the command", S, `git checkout -q -- src && echo "done"`, true},
+		{"single quote", S, "git checkout 'main'", true},
+		{"backslash", S, `git checkout ma\in`, true},
+		{"variable", S, "git checkout $BRANCH", true},
+		{"backtick", S, "git checkout `cat ref`", true},
+		{"commit with a quoted message is not a gated form", S, `git commit -m "x"`, false},
 		{"stash keeps the shared list safe", S, "git stash pop", true},
 		{"stash with git -C", R, "git -C " + S + " stash drop", true},
 	}
@@ -98,9 +105,9 @@ func TestGitRulesPassInScratchCopies(t *testing.T) {
 	}
 	for _, agent := range agents {
 		for _, tc := range cases {
-			// The read-only child pattern reads one -C only, so it never saw
-			// this form.
-			if agent.name == "read-only child" && tc.name == "a second -C" {
+			// The read-only child pattern reads one -C and no other option, so
+			// it never saw these forms.
+			if agent.name == "read-only child" && (tc.name == "a second -C" || strings.HasPrefix(tc.name, "a quoted -c")) {
 				continue
 			}
 			t.Run(agent.name+"/"+tc.name, func(t *testing.T) {
