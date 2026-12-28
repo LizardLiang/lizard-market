@@ -132,6 +132,11 @@ func TestEditGateDecisions(t *testing.T) {
 			want:    "",
 		},
 		{
+			name:    "memory search allowed",
+			payload: odysseusPayload("Bash", map[string]any{"command": `~/.kratos/bin/kratos memory search "tabs" --limit 5`}),
+			want:    "",
+		},
+		{
 			name:    "non-date fallback denied",
 			payload: odysseusPayload("Bash", map[string]any{"command": `TS=$(kratos now || rm -rf build)`}),
 			want:    "deny",

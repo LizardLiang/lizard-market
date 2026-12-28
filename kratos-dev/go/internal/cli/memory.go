@@ -42,6 +42,7 @@ func MemoryCmd() *cobra.Command {
 
 	cmd.AddCommand(MemoryAddCmd())
 	cmd.AddCommand(MemoryListCmd())
+	cmd.AddCommand(MemorySearchCmd())
 	cmd.AddCommand(MemoryRemoveCmd())
 
 	return cmd
@@ -261,6 +262,73 @@ window still comes back.`,
 	cmd.Flags().IntVar(&limit, "limit", 0, "Return at most N memories (0 = all)")
 	cmd.Flags().BoolVar(&idsOnly, "ids-only", false, "Return only ids (for dedupe checks)")
 	cmd.Flags().BoolVar(&withRules, "with-rules", false, "Add a \"rules\" key: every category=rule row, newest first, capped at 20, across every project")
+	return cmd
+}
+
+// memorySearchDefaultLimit is the `memory search` cap when --limit is omitted.
+const memorySearchDefaultLimit = 20
+
+// MemorySearchCmd lists the user memories whose text contains a string
+func MemorySearchCmd() *cobra.Command {
+	var category, project string
+	var limit int
+
+	cmd := &cobra.Command{
+		Use:   "search <text>",
+		Short: "Search user memories by text (newest first)",
+		Long: `List the user memories whose text contains <text>, newest first.
+
+The match ignores case. --category, --project and --limit mean what they mean
+on "memory list", and the output has the same format; "total" reports how many
+rows matched before the limit.`,
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(args[0]) == "" {
+				return fmt.Errorf("search text is empty")
+			}
+
+			conn, err := db.GetConnection()
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+
+			if err := db.InitDB(conn); err != nil {
+				return fmt.Errorf("failed to init db: %w", err)
+			}
+
+			root, fromGit := projectRootInfo(project)
+			all, err := db.ListMemoriesOpts(conn, db.MemoryListOpts{Category: category, Project: root, ProjectUnder: fromGit})
+			if err != nil {
+				return err
+			}
+			// Matched here, not with LIKE: SQLite folds case for ASCII only.
+			needle := strings.ToLower(args[0])
+			memories := []*db.Memory{}
+			for _, m := range all {
+				if strings.Contains(strings.ToLower(m.Text), needle) {
+					memories = append(memories, m)
+				}
+			}
+			total := len(memories)
+			if limit > 0 && total > limit {
+				memories = memories[:limit]
+			}
+
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]interface{}{
+				"category": category,
+				"project":  root,
+				"memories": memories,
+				"count":    len(memories),
+				"total":    total,
+			})
+		},
+	}
+
+	cmd.Flags().StringVar(&category, "category", "all", "Filter by category: preference, habit, weak-spot, context, rule, all")
+	cmd.Flags().StringVar(&project, "project", "", "Only memories scoped to this project root")
+	cmd.Flags().IntVar(&limit, "limit", memorySearchDefaultLimit, "Return at most N memories (0 = all)")
 	return cmd
 }
 
