@@ -24,7 +24,7 @@ const (
 // fetchRemoteRE matches a remote name: no leading dash, no path, URL or refspec.
 var fetchRemoteRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// FetchCmd returns the 'fetch' command: the one way plan mode fetches.
+// FetchCmd returns the 'fetch' command, the fetch that plan mode is meant to use.
 //
 // Trust boundary: the command guarantees the arguments (a fetch of a configured
 // remote, nothing else). The repository's own config and the caller's
@@ -67,7 +67,8 @@ func runFetch(args []string, stdout, stderr io.Writer) (int, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
-	// Nobody watches an agent's terminal, so a credential prompt fails at once.
+	// Nobody watches an agent's terminal, so git's own terminal prompt fails at
+	// once. An askpass program or an ssh prompt can still wait for the timeout.
 	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	query := func(gitArgs ...string) (string, error) {
 		c := exec.CommandContext(ctx, git, gitArgs...)
@@ -91,12 +92,16 @@ func runFetch(args []string, stdout, stderr io.Writer) (int, error) {
 	}
 	c := exec.CommandContext(ctx, git, append([]string{"fetch"}, args...)...)
 	c.Env = env
-	c.Stdout, c.Stderr = stdout, stderr
-	// A transport child can keep the output open after git is killed.
+	// A transport child can outlive git with the output still open. Hiding the
+	// *os.File makes Go copy through its own pipe, which WaitDelay closes.
+	c.Stdout, c.Stderr = struct{ io.Writer }{stdout}, struct{ io.Writer }{stderr}
 	c.WaitDelay = 5 * time.Second
 	err = c.Run()
 	if ctx.Err() != nil {
 		return 0, fmt.Errorf("kratos fetch: git fetch did not finish within %s", fetchTimeout)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return 0, nil // git succeeded; only a leftover child held the output
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() > 0 {

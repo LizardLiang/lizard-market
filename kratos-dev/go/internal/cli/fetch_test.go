@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fetchGit(t *testing.T, dir string, args ...string) string {
@@ -143,6 +144,37 @@ func TestFetchExitCodeAndWorkTree(t *testing.T) {
 		if _, err := runFetch(nil, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "work tree") {
 			t.Errorf("%s: err = %v, want a work tree error", dir, err)
 		}
+	}
+}
+
+// A process that outlives git, as a hung transport does, must not hold the
+// caller's output open. The caller's output is a file here, as in the command.
+func TestFetchLeftoverChildReleasesOutput(t *testing.T) {
+	work, newHead := fetchRepos(t)
+	hook := "#!/bin/sh\nsleep 12 &\n"
+	if err := os.WriteFile(filepath.Join(work, ".git", "hooks", "reference-transaction"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chdirFor(t, work)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	start := time.Now()
+	code, err := runFetch([]string{"origin"}, w, w)
+	w.Close()
+	if err != nil || code != 0 {
+		t.Fatalf("runFetch = %d, %v; git itself succeeded", code, err)
+	}
+	if _, err := io.ReadAll(r); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("output stayed open for %s", d)
+	}
+	if got := fetchGit(t, work, "rev-parse", "origin/master"); got != newHead {
+		t.Errorf("origin/master = %s, want %s", got, newHead)
 	}
 }
 

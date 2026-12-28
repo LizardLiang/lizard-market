@@ -851,7 +851,7 @@ func odysseusShellDecision(c, root string) (res editGateResult) {
 }
 
 // odysseusFetchHint names the replacement for a denied shell fetch.
-const odysseusFetchHint = "To fetch, run `kratos fetch` or `kratos fetch <remote>` instead of `git fetch`."
+const odysseusFetchHint = "To fetch, run `kratos fetch` or `kratos fetch <remote>` instead of `git fetch`, with the kratos binary path from your context, from inside the repository to fetch."
 
 // irisGate caps distinct project source files per user turn and denies a shell
 // command that edits a file. Allows are silent — the gate never widens Iris's

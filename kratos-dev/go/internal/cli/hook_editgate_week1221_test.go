@@ -129,8 +129,8 @@ func TestCredentialGuardSpawnedAgentWeek1221(t *testing.T) {
 }
 
 // The planner fetches before it plans, so the plan reads the current remote
-// state. It fetches with `kratos fetch`, which validates its own arguments;
-// `git fetch` in the shell is a write in every form.
+// state. It fetches with `kratos fetch`, which validates its own arguments; the
+// gate has no allowance for `git fetch` in the shell.
 func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
 	allow := []string{"kratos fetch", "kratos fetch origin", "git status", "git log -1 HEAD@{1}", "git show stash@{0}", "git -C /tmp status", "git ls-remote origin",
 		"git diff HEAD@{1}..HEAD@{0}", "git log -1 @{upstream}", "git log -1 @{-1}",
