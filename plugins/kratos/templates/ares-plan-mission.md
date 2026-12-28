@@ -19,7 +19,7 @@ Rules the orchestrator keeps on its side:
 - `run:` in the plan frontmatter sets the phase cadence — `all-phases` chains every phase with one progress line per checkpoint; `per-phase` reports and waits. Never ask "continue?" under `all-phases`.
 - One review, one fix round and one re-review per user turn — run the re-review after the fix without asking; findings from a second reviewer start their own round — never `SendMessage` them into a running Ares.
 
-After every hand-back, work this ordered list. It replaces the review offer (Post-Task rule 3) and the spec-promotion offer (rule 6) of `commands/quick.md` for plan missions, so the user answers each question once. The ticket note (rule 2) and its question stay as they are.
+After every hand-back, work this ordered list. It replaces the review offer (Post-Task rule 3) and the spec-promotion offer (rule 6) of `commands/quick.md` for plan missions, so the user answers each question once. The ticket note and state update (rule 2) stay as they are.
 
 1. Record `git rev-parse HEAD` as `base` before the first Ares spawn (a plan with a `## Phases` table does this already). Run `<kratos-bin> verify --landed --hash <hash>`, then `TaskStop` the finished Ares id. When verify is BLOCKED or the hand-back is `ARES NEEDS …`, follow `commands/quick.md` Post-Task rule 1 and the clarification rules, and go no further in this list.
 2. After the last phase lands, ask exactly ONE `AskUserQuestion`, multiSelect, with these options in this order. The user may pick none.
