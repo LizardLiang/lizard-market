@@ -348,3 +348,44 @@ func TestIrisSpawnCapRefusedFixRoundWeek1221(t *testing.T) {
 		})
 	}
 }
+
+// Design rule (user, 2026-12-28): the plan gate only stops Odysseus from
+// modifying code, so kratos commands pass it. The subcommands that change the
+// Kratos setup stay denied.
+func TestOdysseusKratosCommandsWeek1221(t *testing.T) {
+	allow := []string{
+		"kratos query sessions", "kratos query search auth", "kratos recall", "kratos status",
+		"kratos check hooks", "kratos routine list", "kratos routine add standup", "kratos routine done 1",
+		"kratos profile set name x", "kratos profile get name", "kratos profile list", "kratos profile remove name",
+		`kratos feedback add odysseus "text with ; and | inside quotes"`,
+		"kratos todo add x", "kratos memory rm 12", "kratos session start repo", "kratos step list s1",
+		"kratos hermes-list show", "kratos spec archive my-slug", "kratos pipeline update --feature x --stage 7 --status complete",
+		"kratos open /repo/dist/index.html", "/home/u/.kratos/bin/kratos.exe open /repo/dist/index.html",
+		"kratos completion bash", "kratos help", "kratos help install", "kratos install --help", "kratos --version",
+		"git status && kratos query sessions", "cd /repo; kratos todo add x",
+	}
+	for _, cmd := range allow {
+		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
+			t.Errorf("%q: decision = %q, want none", cmd, got)
+		}
+	}
+	deny := []string{
+		"kratos install", "kratos uninstall", "kratos init", "kratos hook pretooluse",
+		"/home/u/.kratos/bin/kratos.exe init", `kratos "install"`, "kratos --help=false install",
+		"cd /repo && kratos uninstall",
+		"kratos query x; rm y", "kratos open x && git push", "kratos now; rm x", "kratos open x | sh",
+		"kratos todo add x > f", "kratos query \"$(rm y)\"",
+		"K=/x/kratos.exe; ${K} uninstall",
+		"kratos --source x install", "kratos --dir . init", "kratos $(echo install)", "kratos {install,--force}", "kratos",
+	}
+	for _, cmd := range deny {
+		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "deny" {
+			t.Errorf("%q: decision = %q, want deny", cmd, got)
+		}
+	}
+	// The gate denies known writes only, so an unknown program passes it. Such
+	// a program is still not taken for the kratos binary.
+	if isPlanModeKratosCommand("/tmp/evil/notkratos query") {
+		t.Error("notkratos is taken for the kratos binary")
+	}
+}

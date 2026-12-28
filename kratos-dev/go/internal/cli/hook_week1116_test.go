@@ -73,8 +73,6 @@ print(t['id'])
 		{"node -e", `node -e "console.log(1)"`},
 		{"bash -c", `bash -c "ls"`},
 		{"dotnet build", `dotnet build`},
-		{"kratos pipeline update", `/home/u/.kratos/bin/kratos.exe pipeline update --feature x --stage 7 --status complete`},
-		{"kratos open outside the plan root", `/home/u/.kratos/bin/kratos.exe open /repo/dist/index.html`},
 		{"Start-Process a non-plan page", `Start-Process C:/repo/dist/index.html`},
 	}
 	for _, tc := range deny {

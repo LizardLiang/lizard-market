@@ -175,14 +175,14 @@ func TestEditGateDecisions(t *testing.T) {
 			want:    "",
 		},
 		{
-			name:    "spec archive denied",
+			name:    "spec archive allowed",
 			payload: odysseusPayload("Bash", map[string]any{"command": "kratos spec archive my-slug"}),
-			want:    "deny",
+			want:    "",
 		},
 		{
-			name:    "pipeline update denied",
+			name:    "pipeline update allowed",
 			payload: odysseusPayload("Bash", map[string]any{"command": "kratos pipeline update --feature x --stage 7 --status complete"}),
-			want:    "deny",
+			want:    "",
 		},
 		{
 			name:    "destructive shell denied",
@@ -428,10 +428,10 @@ func TestEditGateDecisions(t *testing.T) {
 			want:    "deny",
 		},
 		{
-			name:    "inline odysseus braced reference of a mutating kratos subcommand denied",
+			name:    "inline odysseus braced reference of a kratos subcommand allowed",
 			payload: payloadJSON(map[string]any{"session_id": "sess-1", "cwd": "C:/repo", "tool_name": "Bash", "tool_input": map[string]any{"command": `K=C:/x/kratos.exe; ${K} spec archive x`}}),
 			ledger:  map[string]any{"inline_god": "odysseus", "cwd": "C:/repo"},
-			want:    "deny",
+			want:    "",
 		},
 		{
 			// 2026-11-06: `ls …; W=…; grep … $W/f` — an assignment mid-line is

@@ -282,6 +282,7 @@ func TestOdysseusReadOnlyAdditions(t *testing.T) {
 		`gh pr view 42 --json title,body`,
 		`kratos memory add "State a limitation in one plain sentence first" --category rule`,
 		`C:/Users/u/.kratos/bin/kratos.exe memory add "x" --category preference`,
+		`C:/Users/u/.kratos/bin/kratos.exe memory rm 12`,
 	}
 	for _, cmd := range legit {
 		t.Run(cmd[:20], func(t *testing.T) {
@@ -290,7 +291,7 @@ func TestOdysseusReadOnlyAdditions(t *testing.T) {
 			}
 		})
 	}
-	for _, cmd := range []string{`gh pr merge 42`, `gh repo delete x`, `kratos memory rm 12`, `gh auth login`} {
+	for _, cmd := range []string{`gh pr merge 42`, `gh repo delete x`, `gh auth login`} {
 		t.Run("deny/"+cmd, func(t *testing.T) {
 			if got := odysseusBashDecision(cmd); got.Decision != "deny" {
 				t.Errorf("%q: decision = %q, want deny", cmd, got.Decision)

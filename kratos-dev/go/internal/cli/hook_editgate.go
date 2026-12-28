@@ -127,16 +127,36 @@ func gateOpensPlanPage(raw string) bool {
 	return operand != "" && gatePlanPageOperand(operand)
 }
 
-// Read-only kratos subcommands the planner is instructed to run: slug mint and
-// timestamp, template fetch and delta self-validation, draft discovery, and the
-// session-tracking calls references/agent-protocol.md mandates for every agent.
-// Mutating subcommands — spec archive, pipeline update, session start, init,
-// install — are deliberately absent and stay denied.
-var gateKratosReadOnlySubcommandRE = regexp.MustCompile(`(?i)^(?:slug|now|version|--version|template\s+get|spec\s+(?:validate|list)|agent\s+(?:load|protocol)|session\s+active|pipeline\s+(?:get|status|next|discover)|feedback\s+list|memory\s+(?:list|add)|profile\s+list|todo\s+list|step\s+record-(?:agent|file)|verify|fetch)\b`)
+// The plan gate only stops Odysseus from modifying code, so kratos commands
+// pass it; these subcommands change the Kratos setup and stay denied.
+var gateKratosSetupSubcommands = map[string]bool{"install": true, "uninstall": true, "init": true, "hook": true}
+
+// gateKratosRootFlags take no value, so the word after one is the subcommand.
+var gateKratosRootFlags = map[string]bool{"--version": true, "--help": true, "-h": true, "-v": true}
+
+// gateKratosSubcommandRE matches a subcommand written as a plain word; the
+// shell can turn any other word into a different one.
+var gateKratosSubcommandRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
+
+// kratosSubcommandPasses judges the arguments of a kratos command, quotes
+// removed. The subcommand is the first argument that is not a flag. No argument
+// does not pass: the segment walk cuts `kratos $(…)` and `kratos {…}` to that.
+func kratosSubcommandPasses(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			if !gateKratosRootFlags[a] {
+				return false
+			}
+			continue
+		}
+		return gateKratosSubcommandRE.MatchString(a) && !gateKratosSetupSubcommands[strings.ToLower(a)]
+	}
+	return len(args) > 0
+}
 
 // Any shell metacharacter disqualifies a kratos command. This is what makes it
-// safe to check the kratos allowlist *before* the segment heuristics: without
-// it, `kratos slug -d "x" && rm -rf build` matches the allowlist prefix and is
+// safe to check the kratos subcommand *before* the segment heuristics: without
+// it, `kratos slug -d "x" && rm -rf build` passes on its first word and is
 // allowed outright. The class carries CR and LF because a newline separates two
 // commands exactly as `;` does — `kratos slug x\nrm -rf build` returned an
 // explicit allow while they were missing.
@@ -155,7 +175,7 @@ var (
 	gateDateFallbackRE = regexp.MustCompile("\\s*\\|\\|\\s*date\\b[^;&|$`]*$")
 	// gateBinArgsRE splits `<maybe-quoted binary> <args…>`, so a quoted path
 	// with spaces ("C:/Program Files/kratos/kratos.exe") still yields a binary
-	// name to test against the kratos allowlist.
+	// name to test for the kratos check.
 	gateBinArgsRE = regexp.MustCompile(`(?s)^(?:"([^"]+)"|'([^']+)'|(\S+))\s+(.+)$`)
 
 	// gateInertRedirectRE matches stderr plumbing that creates no file: a
@@ -834,7 +854,7 @@ func odysseusShellDecision(c, root string) (res editGateResult) {
 			res = editGateResult{Decision: "deny", Reason: odysseusClassifierFailedReason}
 		}
 	}()
-	if isReadOnlyKratosCommand(c) {
+	if isPlanModeKratosCommand(c) {
 		return editGateResult{}
 	}
 	reason := odysseusBashDenyReason
@@ -1067,7 +1087,7 @@ func isGateDocument(filePath string) bool {
 
 // stripSafeFallbacks removes the inert decorations the agent protocol itself
 // recommends around a kratos call — a VAR=$( … ) wrapper, `2>/dev/null`, and a
-// trailing `|| date …` — before the allowlist check. Anything else that leaves
+// trailing `|| date …` — before the kratos check. Anything else that leaves
 // a shell metacharacter behind is still rejected.
 func stripSafeFallbacks(command string) string {
 	c := strings.TrimSpace(command)
@@ -1079,11 +1099,11 @@ func stripSafeFallbacks(command string) string {
 	return strings.TrimSpace(c)
 }
 
-// isReadOnlyKratosCommand matches `<maybe-quoted path to>/kratos[.exe] <read-only
-// subcommand> …` with no shell metacharacter outside quotes, so argument text
+// isPlanModeKratosCommand matches `<maybe-quoted path to>/kratos[.exe]
+// <subcommand> …` with no shell metacharacter outside quotes, so argument text
 // (a slug title, a --project path, a record-agent description containing "&")
 // is inert by construction.
-func isReadOnlyKratosCommand(command string) bool {
+func isPlanModeKratosCommand(command string) bool {
 	trimmed := stripSafeFallbacks(command)
 	if trimmed == "" || gateShellMetaRE.MatchString(maskQuoted(trimmed)) {
 		return false
@@ -1097,7 +1117,8 @@ func isReadOnlyKratosCommand(command string) bool {
 	if base != "kratos" && base != "kratos.exe" {
 		return false
 	}
-	return gateKratosReadOnlySubcommandRE.MatchString(strings.TrimSpace(m[4]))
+	// The head is replaced so a quoted path with spaces does not split.
+	return kratosSubcommandPasses(gateSegmentTokens("kratos " + m[4])[1:])
 }
 
 // shellSegment is one command a shell would run on its own, with a quote mask

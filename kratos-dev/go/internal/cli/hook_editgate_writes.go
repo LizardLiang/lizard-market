@@ -798,7 +798,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool, env
 	}
 	switch head {
 	case "kratos":
-		return !(gateKratosReadOnlySubcommandRE.MatchString(strings.Join(args, " ")) || gateKratosAsksHelp(args) || gateOpensPlanPage(body))
+		return !(kratosSubcommandPasses(args) || gateKratosAsksHelp(args))
 	case "git":
 		return gitWrites(args, masked)
 	case "sed":
