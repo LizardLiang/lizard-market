@@ -19,6 +19,7 @@ Thumbs.db
 # Kratos runtime
 .kratos/
 active-session.json
+.claude/tmp/
 
 # Node modules (hooks)
 node_modules/
