@@ -139,8 +139,8 @@ var gateKratosRootFlags = map[string]bool{"--version": true, "--help": true, "-h
 var gateKratosSubcommandRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
 
 // kratosSubcommandPasses judges the arguments of a kratos command, quotes
-// removed. The subcommand is the first argument that is not a flag. No argument
-// does not pass: the segment walk cuts `kratos $(…)` and `kratos {…}` to that.
+// removed. The subcommand is the first argument that is not a flag. A command
+// with no argument does not pass; `kratos $(…)` and `kratos {…}` reach here so.
 func kratosSubcommandPasses(args []string) bool {
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
