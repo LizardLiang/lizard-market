@@ -413,7 +413,7 @@ func aresBashGateWith(command, cwd, agentID string, missionRoot func() string) (
 		if !aresForbiddenGit(seg, own) {
 			continue
 		}
-		if gateScratchCopy(command, cwd) {
+		if !gateRunsGitStash(seg.raw) && gateScratchCopy(command, cwd) {
 			continue
 		}
 		if !own && !looked && missionRoot != nil {
@@ -573,7 +573,7 @@ func readOnlyChildGitGate(input preToolUseInput) editGateResult {
 	if !mutatingGitSegment(command) {
 		return editGateResult{}
 	}
-	if gateScratchCopy(command, input.Cwd) {
+	if !gateRunsGitStash(command) && gateScratchCopy(command, input.Cwd) {
 		return editGateResult{}
 	}
 	head := gateReadTranscriptHead(spawnedTranscriptPath(input))
