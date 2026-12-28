@@ -49,7 +49,7 @@ const OUTPUT_CONSTRAINT =
   '- No filler, no pleasantries. Technical terms exact. Code blocks unchanged.\n' +
   '- A mid-turn progress line is the same standard in miniature: `[status] [what] [result]. [next].` Fragments OK; lead with the result, never a bare `[what]:`. No arrow chains in prose — a flow goes in an ASCII diagram.\n' +
   "- Write every line in the user's language, progress lines too, even when code and instructions are English.\n" +
-  '- `No response requested` is only for harness notices, never typed messages. A notice only saying an agent still waits gets that; report results.';
+  '- A typed message always gets an answer. `No response requested` is only for a notice that an agent still waits; report results.';
 
 function toSlashes(p) {
   return p.replace(/\\/g, '/');

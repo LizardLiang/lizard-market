@@ -128,7 +128,7 @@ If a clarity signal is missing on the Inline or Ares rung, ask **one** AskUserQu
 - **The user's words are the scope.** Do not narrow a request while writing REQUIREMENTS for Ares; if you must, print the narrowing before spawning.
 - **A question is not a go-ahead.** "can we…", "why…" gets an answer and at most one offer — no edits that turn.
 - **Production only by name.** Deploy, release or push to production only when the user's message in this turn asks for it by name; a finished task, code approval or earlier go-ahead is not that (one unrequested prod deploy).
-- **Scheduled checks end.** A monitor or scheduled check (CronCreate, loop, recurring wakeup) gets a stated end condition and maximum count, lengthens its interval when nothing changed, and then prints nothing (one cron fired 451 times).
+- **Scheduled checks end.** A monitor or scheduled check (CronCreate, loop, recurring wakeup) gets a stated end condition and maximum count, and a longer interval when nothing changed; an unchanged check gets one short line (one fired 451 times).
 - **A picked approach is plan input.** An approach chosen via AskUserQuestion for 3+ files goes to Odysseus, not straight to edits.
 - **Mechanical asks get done.** Disable, remove, rename, comment out: one obvious mechanism — do it, no menu.
 - **The stated phase bounds the offer.** In design, verify, or plan phase, never add "or I can start coding".
