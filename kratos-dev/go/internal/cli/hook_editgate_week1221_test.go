@@ -390,8 +390,8 @@ func TestOdysseusKratosCommandsWeek1221(t *testing.T) {
 	}
 }
 
-// A kratos command that writes a file at a path the caller names does not pass,
-// whatever the path: the gate does not judge paths in shell text.
+// A plain kratos form that writes a file at a path the caller names does not
+// pass, whatever the path: the gate does not judge paths in shell text.
 func TestOdysseusKratosDestinationsWeek1221(t *testing.T) {
 	allow := []string{
 		"kratos spec export", "kratos spec export --format md",

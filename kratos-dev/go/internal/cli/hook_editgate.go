@@ -158,8 +158,8 @@ func kratosSubcommandPasses(args []string) bool {
 }
 
 // kratosWritesNamedFile reports a form that writes a file at a path the caller
-// names: `template copy`, `spec export --out`, `hermes-list check --file`. It
-// does not pass, whatever the path.
+// names: `template copy`, `spec export --out`, `hermes-list check --file`,
+// written in plain words. Such a form does not pass, whatever the path.
 func kratosWritesNamedFile(subcommand string, rest []string) bool {
 	hasFlag := func(flag string) bool {
 		return slices.ContainsFunc(rest, func(a string) bool { return strings.HasPrefix(a, flag) })
