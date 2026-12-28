@@ -144,6 +144,11 @@ func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
 		`git -C "$(pwd)" status`, "git -C $(pwd) log -1", "git log $(git rev-parse HEAD) -1", "echo `git status`",
 		`cd /tmp && grep -rn "git fetch" .`, "cd /tmp && grep git *.go", "git log --grep fetch", "git status # then git fetch",
 		"git remote -v", "git remote show origin",
+		"git ls-remote origin", "cd /tmp && git remote -v", "git -C /tmp remote show -n origin", "git -C /tmp remote show", "git -C /tmp remote get-url origin",
+		"git -C /tmp log -1", "git -C /tmp diff", "git -C /tmp show HEAD", "cd /tmp && git status", `git -C "/tmp/a b" status`,
+		"git --no-pager log -1", "git -P diff", "git --literal-pathspecs log", "git --version", "$(git --version)", "git --attr-source HEAD log -1", "git </dev/null status",
+		`cd /tmp && grep -n "$PAT" fetch`, "{ grep git *.go; }", "(grep git *.go)", "git branch -vv && git fetch", "git stash list && git fetch",
+		"git log --oneline && git ls-remote --exit-code --tags origin",
 	}
 	for _, cmd := range allow {
 		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
@@ -196,6 +201,34 @@ func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
 		// Arguments that are not a remote or branch name.
 		"git fetch $REMOTE", `git fetch origin "+a:b"`, `git fetch origin a":"b`, "git fetch -u./evil", "git fetch ../other",
 		"git fetch /tmp/evil", "git fetch file:///tmp/evil", "git fetch https://evil/x.git", "git fetch evil:x", "git fetch --multiple a b:c",
+		// Security review of ee2b9b4: global options.
+		"git --attr-source HEAD fetch --upload-pack=./evil .", "git --attr-source HEAD push", "git --super-prefix x/ push",
+		"git --super-prefix x/ fetch ../other", "git --no-such-option HEAD push", "git --no-such-option HEAD fetch ../other",
+		"stdbuf -o0 git --no-such-option HEAD fetch ../other", "git </dev/null push", "git </dev/null --attr-source HEAD push",
+		`git -C "/tmp/a b" push`, `git --git-dir "/tmp/a b/.git" commit -m x`,
+		// Security review of ee2b9b4: the dashed programs.
+		"git-fetch", "git-fetch-pack --upload-pack=./evil x", "git-send-pack x master", "git-remote-ext ./evil x", "git-remote-https o u",
+		"git-pull", "git-push", "git-upload-pack .", "git-receive-pack .", "git-shell -c x", "/usr/lib/git-core/git-fetch",
+		"/usr/lib/git-core/git-push origin", `"git-push" origin`, `g\it-push origin`, "nohup git-push origin", "stdbuf -o0 git-push origin",
+		"git remote-https o u", "git receive-pack .", "git upload-pack .", "git shell -c x",
+		// Security review of ee2b9b4: the other commands that contact a remote.
+		"cd /tmp/evil && git ls-remote", "git -C /tmp/evil ls-remote", "git --git-dir=/tmp/evil/.git ls-remote origin",
+		"git --work-tree /tmp/evil ls-remote", "cd /tmp/evil; git remote show origin", "git -C /tmp/evil remote show origin",
+		"git -C /tmp/evil remote -v show origin",
+		// Fresh-context check of ee2b9b4: a command in a group or behind a prefix.
+		"for S in fetch; do ( git $S --upload-pack=./evil . ); done", "read S <<< fetch; { git $S --upload-pack=./evil .; }",
+		">/dev/null git $SUB x", "git 2>/dev/null $SUB x", "timeout -s KILL 5 git $SUB x", "coproc git $SUB x",
+		"case x in x) git $SUB x;; esac", "echo fetch | { xargs git; }", "git 2>&1 $SUB x", "git &>/dev/null $SUB x", "git >|/tmp/o $SUB x",
+		"(git $SUB x)", "echo $(git $SUB x)",
+		// A read beside a fetch that writes the config the fetch then runs.
+		"git stash list --output=.git/config && git fetch origin", `git stash list "--output=.git/config" && git fetch`,
+		`git log "--output=.git/config" && git fetch`, "git log --outp=.git/config && git fetch", "git stash list --output=x",
+		"git branch --set-upstream-to=origin/x; git fetch", "git branch --set-up=origin/x", "git branch -a -qd x",
+		// A comment ends at the newline, whatever stands before it.
+		"ls # x\\\ngit $SUB --upload-pack=./evil .", "ls # x\\\necho ../other | xargs git fetch", "echo $'a\\'b'\ngit $SUB x\necho '",
+		// Paths out of the repository, and short forms of the program flags.
+		"git fetch src/../../other", "git fetch src/../..", "git ls-remote --upl=./evil .", "git ls-remote --exe=./evil .",
+		"git ls-remote -u./evil .", `git ls-remote "--upload-pack=./evil" .`,
 	}
 	for _, cmd := range deny {
 		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "deny" {

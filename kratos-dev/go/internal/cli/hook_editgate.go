@@ -182,8 +182,9 @@ var (
 	// `--output=<file>` / `-o <file>` to create or truncate an arbitrary file.
 	// A shell redirect only catches `>`, so without this a read-only git command
 	// could write. (Verified live on git 2.56: diff/show/log/stash-show --output.)
-	// `-o` is lowercase-only: git diff's read-only `-O<orderfile>` must not match.
-	gateGitOutputRE  = regexp.MustCompile(`(?:^|\s)(?:(?i:--output)(?:=|\s|$)|-o(?:=|\s))`)
+	// git takes a long option cut short, down to `--ou`. It is matched against
+	// one argument; `-o` is checked by gitWritesOutput.
+	gateGitOutputRE  = regexp.MustCompile(`^(?i:--ou(?:t(?:p(?:ut?)?)?)?)(?:=|$)`)
 	gateFindActionRE = regexp.MustCompile(`(?i)(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprintf|fprint0|fprint|fls)\b`)
 	// gateFollowFlagRE matches `tail -f`/`-F`/`--follow`, which never returns
 	// and would hang the tool call until its timeout.
@@ -204,8 +205,10 @@ var (
 	// gateGitGrepPagerRE matches `git grep -O[<pager>]` /
 	// `--open-files-in-pager[=<pager>]`, which runs the named program.
 	gateGitGrepPagerRE = regexp.MustCompile(`(?:^|\s)(?:-O\S*|--open-files-in-pager\b\S*)`)
-	// gateGitUploadPackRE matches the ls-remote flags that name a program to run.
-	gateGitUploadPackRE = regexp.MustCompile(`(?i)(?:^|\s)(?:--upload-pack|--exec|-u)(?:=|\s|$)`)
+	// gateGitUploadPackRE matches the ls-remote flags that name a program to
+	// run, cut short or with the value attached. It is matched against one
+	// argument.
+	gateGitUploadPackRE = regexp.MustCompile(`^(?:--u[a-z-]*(?:=|$)|--exe[a-z]*(?:=|$)|-[htq]*u)`)
 
 	// gateLoaderArgsRE is the argument list of a god loader: `agent load <god>
 	// --resolve --part body`, `agent protocol <god>`. Words and flags only.
