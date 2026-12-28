@@ -9,9 +9,10 @@ import (
 )
 
 // Scratch copies. The git rules of spawned agents protect the user's checkout.
-// A repository under the OS temp directory (the session scratchpad is one) is a
-// throwaway copy, so those rules do not apply to it. Stash is the exception:
-// a temporary worktree shares the stash list of the user's repository.
+// Those rules do not apply to a tree under the OS temp directory (the session
+// scratchpad is one). A temporary worktree there still shares the refs and the
+// stash list of the user's repository: a reset moves the branch checked out in
+// it, and stash stays under the rules.
 
 // gateScratchRoots lists the directories that hold throwaway copies. It is a
 // variable so a test that builds its fake user checkout under t.TempDir can
@@ -59,13 +60,15 @@ func gateScratchDir(dir string) (resolved, root string, ok bool) {
 	return "", "", false
 }
 
-// gateScratchCopy reports that the git commands of a command act on a throwaway
-// copy. A command with a character from gateUnreadableChars never qualifies.
-// Two forms qualify: the whole command is one plain `git -C <scratch path> …`,
-// or the payload cwd is inside a scratch root and every `cd` and `git -C`
-// operand stays inside it.
+// gateScratchCopy reports that a command qualifies for the scratch exemption.
+// A command with a character from gateUnreadableChars, the word `stash` or
+// `core.worktree` never qualifies. Two forms do: the whole command is one plain
+// `git -C <scratch path> …`, or the payload cwd is inside a scratch root and
+// every `cd` and `git -C` operand, judged on its text, stays inside it.
 func gateScratchCopy(command, cwd string) bool {
-	if strings.ContainsAny(command, gateUnreadableChars) || gateGitRedirectsTreeRE.MatchString(command) {
+	lower := strings.ToLower(command)
+	if strings.ContainsAny(command, gateUnreadableChars) || gateGitRedirectsTreeRE.MatchString(command) ||
+		strings.Contains(lower, "stash") || strings.Contains(lower, "core.worktree") {
 		return false
 	}
 	trimmed := strings.TrimSpace(command)
@@ -78,15 +81,4 @@ func gateScratchCopy(command, cwd string) bool {
 	}
 	dir, root, ok := gateScratchDir(cwd)
 	return ok && aresStaysInOwnWorktree(command, dir, "", root)
-}
-
-// gateRunsGitStash reports whether any segment of the command is a git stash.
-func gateRunsGitStash(command string) bool {
-	for _, seg := range splitShellSegments(command) {
-		eff := strings.TrimLeft(strings.TrimSpace(gateEffectiveSegmentText(seg.raw)), "({ ")
-		if m := gateAresGitHeadRE.FindStringSubmatch(eff); m != nil && strings.EqualFold(m[1], "stash") {
-			return true
-		}
-	}
-	return false
 }

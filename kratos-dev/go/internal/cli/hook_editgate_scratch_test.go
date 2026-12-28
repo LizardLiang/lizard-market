@@ -80,6 +80,8 @@ func TestGitRulesPassInScratchCopies(t *testing.T) {
 		{"backtick", S, "git checkout `cat ref`", true},
 		{"commit with a quoted message is not a gated form", S, `git commit -m "x"`, false},
 		{"stash keeps the shared list safe", S, "git stash pop", true},
+		{"stash behind a wrapper", S, "git checkout x && timeout 9 git stash pop", true},
+		{"core.worktree points at another tree", S, "git -c core.worktree=" + R + " checkout -- .", true},
 		{"stash with git -C", R, "git -C " + S + " stash drop", true},
 	}
 	if runtime.GOOS != "windows" {
@@ -107,7 +109,7 @@ func TestGitRulesPassInScratchCopies(t *testing.T) {
 		for _, tc := range cases {
 			// The read-only child pattern reads one -C and no other option, so
 			// it never saw these forms.
-			if agent.name == "read-only child" && (tc.name == "a second -C" || strings.HasPrefix(tc.name, "a quoted -c")) {
+			if agent.name == "read-only child" && (tc.name == "a second -C" || strings.HasPrefix(tc.name, "a quoted -c") || strings.HasPrefix(tc.name, "core.worktree")) {
 				continue
 			}
 			t.Run(agent.name+"/"+tc.name, func(t *testing.T) {
