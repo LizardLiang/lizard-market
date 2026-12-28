@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -31,8 +30,6 @@ const (
 var (
 	// gateHeredocRE matches the `<<DELIM` opener of a here-document.
 	gateHeredocRE = regexp.MustCompile(`<<-?[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\?([A-Za-z_][A-Za-z0-9_]*))`)
-	// gateArithmeticSpanRE matches `((…))` on one line, where `<<` is a shift.
-	gateArithmeticSpanRE = regexp.MustCompile(`\(\((?:[^()]|\([^()]*\))*\)\)`)
 	// gateRedirectTargetRE finds a `>` redirect on a quote-masked segment and
 	// captures its target. `->` and `=>` are not redirects.
 	gateRedirectTargetRE = regexp.MustCompile(`(?:^|[^-=<>])(?:\d|&)?>>?\|?\s*([^\s;&|<>()]*)`)
@@ -40,7 +37,7 @@ var (
 	gateDocTargetRE = regexp.MustCompile(`(?i)(?:tactical-plans/|\.Arena/flows/|/spec-delta/|^spec-delta/)`)
 	// gateLeadingKeywordRE strips shell and PowerShell syntax that sits in front
 	// of the command a segment runs.
-	gateLeadingKeywordRE = regexp.MustCompile(`^(?:\(|!|(?:for|select)\s+[A-Za-z_]\w*\s+do\b|(?:do|then|else|elif|if|while|until|time)\b|\$[A-Za-z_]\w*\s*[+-]?=\s*)\s*`)
+	gateLeadingKeywordRE = regexp.MustCompile(`^(?:\(|!|(?:do|then|else|elif|if|while|until|time)\b|\$[A-Za-z_]\w*\s*[+-]?=\s*)\s*`)
 )
 
 var (
@@ -138,11 +135,6 @@ var gateGitSafeVars = map[string]bool{"GIT_TERMINAL_PROMPT": true, "GIT_OPTIONAL
 // program or script a later command runs.
 func gateHijackVar(name string) bool {
 	n := strings.ToUpper(strings.TrimSpace(name))
-	// `NAME+=value` appends and `NAME[0]=value` sets an element: both assign NAME.
-	n = strings.TrimSuffix(n, "+")
-	if i := strings.IndexByte(n, '['); i > 0 {
-		n = n[:i]
-	}
 	if gateHijackVars[n] || n == "SSH_ASKPASS" {
 		return true
 	}
@@ -253,7 +245,7 @@ var (
 		"reset": true, "checkout": true, "switch": true, "clean": true, "restore": true, "apply": true,
 		"am": true, "revert": true, "pull": true, "rm": true, "mv": true, "init": true, "clone": true,
 		"update-ref": true, "gc": true, "prune": true, "repack": true, "maintenance": true, "bisect": true,
-		"format-patch": true, "sparse-checkout": true, "for-each-repo": true, "fetch": true, "update-index": true,
+		"format-patch": true, "sparse-checkout": true, "fetch": true, "update-index": true,
 		"filter-branch": true, "checkout-index": true, "hash-object": true, "symbolic-ref": true,
 	}
 	gateGitBranchWriteFlags = map[string]bool{
@@ -263,48 +255,27 @@ var (
 	}
 	gateGitSubSubWrites = map[string]map[string]bool{
 		"worktree":  {"add": true, "remove": true, "move": true, "prune": true, "lock": true, "unlock": true, "repair": true},
-		"remote":    {"add": true, "remove": true, "rm": true, "rename": true, "set-url": true, "prune": true, "set-head": true, "set-branches": true, "update": true},
+		"remote":    {"add": true, "remove": true, "rm": true, "rename": true, "set-url": true, "prune": true, "set-head": true},
 		"submodule": {"update": true, "add": true, "init": true, "deinit": true, "sync": true, "foreach": true},
 		"notes":     {"add": true, "append": true, "edit": true, "remove": true, "copy": true},
 		"reflog":    {"expire": true, "delete": true},
 	}
 	gateGitBranchListFlags = map[string]bool{
 		"-l": true, "--list": true, "--show-current": true, "-a": true, "--all": true, "-r": true, "--remotes": true,
-		"--merged": true, "--no-merged": true, "--contains": true,
+		"-v": true, "-vv": true, "--verbose": true, "--merged": true, "--no-merged": true, "--contains": true,
 		"--no-contains": true, "--points-at": true,
 	}
-	// gateGitBranchValueFlags take their value as the next word.
-	gateGitBranchValueFlags = map[string]bool{
-		"--sort": true, "--format": true, "--contains": true, "--no-contains": true, "--merged": true,
-		"--no-merged": true, "--points-at": true,
-	}
-	gateCurlWriteVerbRE   = regexp.MustCompile(`(?i)^(?:POST|PUT|DELETE|PATCH)$`)
-	gateBrowserValueFlags = map[string]bool{"--session": true, "--profile": true, "--executable-path": true, "--headers": true, "--args": true, "--config": true, "--proxy": true, "--cdp": true, "--user-agent": true}
-	gateBrowserReadVerbs  = map[string]bool{"snapshot": true, "get": true, "eval": true, "screenshot": true}
-	gateGhWriteVerbs      = map[string]bool{"create": true, "merge": true, "close": true, "edit": true, "comment": true, "review": true, "reopen": true, "delete": true, "rerun": true, "cancel": true, "fork": true, "clone": true}
-	gateBrowserNames      = map[string]bool{"chrome": true, "msedge": true, "firefox": true, "brave": true}
+	gateGitOptionWithValue = map[string]bool{"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true}
+	gateCurlWriteVerbRE    = regexp.MustCompile(`(?i)^(?:POST|PUT|DELETE|PATCH)$`)
+	gateBrowserValueFlags  = map[string]bool{"--session": true, "--profile": true, "--executable-path": true, "--headers": true, "--args": true, "--config": true, "--proxy": true, "--cdp": true, "--user-agent": true}
+	gateBrowserReadVerbs   = map[string]bool{"snapshot": true, "get": true, "eval": true, "screenshot": true}
+	gateGhWriteVerbs       = map[string]bool{"create": true, "merge": true, "close": true, "edit": true, "comment": true, "review": true, "reopen": true, "delete": true, "rerun": true, "cancel": true, "fork": true, "clone": true}
+	gateBrowserNames       = map[string]bool{"chrome": true, "msedge": true, "firefox": true, "brave": true}
 )
 
 // odysseusShellWriteKind classifies a shell command: no known write, a known
 // write, or a redirect into a plan, flow or spec-delta file.
 func odysseusShellWriteKind(command, root string) shellWriteKind {
-	kind := shellWalkKind(command, root)
-	// A comment can hold a quote or a `<<` that hides the lines after it from
-	// the walk, so the walk also reads the command without its comments and
-	// continuations. The stricter result counts.
-	if n := gateLexShell(command).normalized(); n != command && kind != shellDocRedirect {
-		if k := shellWalkKind(n, root); k != shellNoWrite {
-			kind = k
-		}
-	}
-	if kind == shellNoWrite && gateGitDenies(command) {
-		return shellWriteFound
-	}
-	return kind
-}
-
-// shellWalkKind judges one reading of a command segment by segment.
-func shellWalkKind(command, root string) shellWriteKind {
 	noBodies := stripHeredocBodies(command)
 	if gateFakeNullRE.MatchString(maskQuotedNested(noBodies)) {
 		return shellWriteFound
@@ -331,14 +302,8 @@ func shellWalkKind(command, root string) shellWriteKind {
 	segs = substituteAssignments(flatRaw, segs)
 	kind := shellNoWrite
 	afterControl := false
-	env := shellEnv{root: root, command: command}
-	orig := maskQuotedNested(c)
+	env := shellEnv{root: root}
 	for _, seg := range segs {
-		// The literal-text brace check above misses a git head that is quoted
-		// or comes from a variable; here the head is resolved.
-		if gitSegmentCutAtBrace(seg, orig) {
-			kind = shellWriteFound
-		}
 		switch shellSegmentWrite(seg, 0, afterControl, env) {
 		case shellDocRedirect:
 			return shellDocRedirect
@@ -359,9 +324,6 @@ func shellWalkKind(command, root string) shellWriteKind {
 type shellEnv struct {
 	root     string
 	movedDir bool
-	// command is the reading a command that contacts a remote is judged
-	// against.
-	command string
 }
 
 // segmentChangesDir reports a directory verb anywhere in the segment's words.
@@ -452,7 +414,7 @@ func splitHeredocs(command string) (string, []heredoc) {
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		out = append(out, line)
-		masked := gateArithmeticSpanRE.ReplaceAllStringFunc(maskQuoted(line), func(m string) string { return strings.Repeat("x", len(m)) })
+		masked := maskQuoted(line)
 		at := -1
 		for from := 0; from < len(masked); {
 			j := strings.Index(masked[from:], "<<")
@@ -837,13 +799,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool, env
 	case "kratos":
 		return !(gateKratosReadOnlySubcommandRE.MatchString(strings.Join(args, " ")) || gateKratosAsksHelp(args) || gateOpensPlanPage(body))
 	case "git":
-		// gateGitDenies judges the decoded command; this call also sees the
-		// variables the walk substituted.
-		args = gitSegmentArgs(body)
-		if g := parseGitArgs(args); gitContactsRemote(g) && (env.movedDir || g.movedRepo || !gitRemoteCommandPlain(env.command)) {
-			return true
-		}
-		return gitWrites(args)
+		return gitWrites(args, masked)
 	case "sed":
 		return !sedReadOnly(body, false)
 	case "find":
@@ -1026,27 +982,6 @@ var (
 	gitBraceVarRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\}`)
 )
 
-// gitSegmentCutAtBrace reports a segment whose resolved head is git and which
-// flattening ended at an unquoted `{` of the original text: bash would expand
-// that brace into more git arguments. orig is the masked text the segment
-// offsets refer to, before braces became separators. A revision suffix
-// (`HEAD@{1}`) and the `{}` placeholder are not expansions.
-func gitSegmentCutAtBrace(seg shellSegment, orig string) bool {
-	if seg.end < 0 || seg.end >= len(orig) || orig[seg.end] != '{' {
-		return false
-	}
-	head := strings.ToLower(strings.Trim(gateSegmentHead(seg.raw), `"'\`))
-	head = strings.TrimSuffix(head[strings.LastIndexAny(head, `/\`)+1:], ".exe")
-	if head != "git" {
-		return false
-	}
-	after := orig[seg.end+1:]
-	if strings.HasPrefix(after, "}") {
-		return false
-	}
-	return !(strings.HasSuffix(seg.masked, "@") && gitBraceRevRE.MatchString(after))
-}
-
 // gitCommandHasBrace reports an unquoted `{` in a git command that is not a
 // revision suffix, a `${NAME}` reference or the `{}` placeholder of find and
 // xargs. It does not try to tell an expansion from a literal brace: bash's
@@ -1082,168 +1017,42 @@ func gitFetchIsPlain(rest []string) bool {
 		case "--all", "--tags", "-q", "--quiet":
 			continue
 		}
-		// `..` steps out of the repository: git fetches from a path.
-		if !gitFetchPlainArgRE.MatchString(a) || strings.Contains(a, "..") {
+		if !gitFetchPlainArgRE.MatchString(a) {
 			return false
 		}
 	}
 	return true
 }
 
-// gateBraceProgramRE matches a brace expansion, the only kind of brace word
-// that bash turns into a program name and its arguments.
-var gateBraceProgramRE = regexp.MustCompile(`^g?\{.*(?:,|\.\.).*\}`)
-
-// gateDequote drops the quote and escape characters that do not change which
-// program or subcommand a word names.
-func gateDequote(w string) string {
-	return strings.NewReplacer(`"`, "", `'`, "", "`", "").Replace(w)
-}
-
-// gateProgramNames returns what a word may run: its base name read with a
-// backslash as a path separator (Windows) and as an escape (bash).
-func gateProgramNames(w string) []string {
-	w = gateDequote(w)
-	if i := strings.LastIndex(w, "("); i >= 0 {
-		w = w[i+1:]
-	}
-	w = strings.TrimRight(w, ")")
-	var out []string
-	for _, p := range []string{w, strings.ReplaceAll(w, `\`, "")} {
-		p = strings.ToLower(p[strings.LastIndexAny(p, `/\`)+1:])
-		out = append(out, strings.TrimSuffix(p, ".exe"))
-	}
-	return out
-}
-
-// git's global options the gate knows. Every other one (`-c`, `--config-env`
-// and `--exec-path` among them, which all run code) makes the command a write:
-// an option the gate cannot place may take the next word as its value.
-var (
-	gateGitFlags = map[string]bool{
-		"-p": true, "--paginate": true, "-P": true, "--no-pager": true, "--no-replace-objects": true, "--no-lazy-fetch": true,
-		"--no-optional-locks": true, "--no-advice": true, "--bare": true, "--literal-pathspecs": true, "--glob-pathspecs": true,
-		"--noglob-pathspecs": true, "--icase-pathspecs": true, "--version": true, "-v": true, "--help": true, "-h": true,
-		"--html-path": true, "--man-path": true, "--info-path": true,
-	}
-	// The value of these is the next word, or follows `=` in a long form.
-	gateGitValueOptions = map[string]bool{"-C": true, "--git-dir": true, "--work-tree": true, "--namespace": true, "--attr-source": true, "--super-prefix": true}
-	// These point git at another repository.
-	gateGitRepoOptions = map[string]bool{"-C": true, "--git-dir": true, "--work-tree": true, "--bare": true}
-)
-
-// gitArgs is a git command line read past its global options.
-type gitArgs struct {
-	sub  string   // lower-case subcommand, "" when there is none
-	word string   // the subcommand as written
-	rest []string // the words after it
-	// movedRepo: a global option names another repository. unknown: a global
-	// option the gate does not know, where parsing stopped.
-	movedRepo, unknown bool
-}
-
-// parseGitArgs is the one reading of git's global options.
-func parseGitArgs(args []string) gitArgs {
-	var g gitArgs
-	for i := 0; i < len(args); i++ {
-		w := strings.TrimRight(gateDequote(args[i]), ")")
-		if !strings.HasPrefix(w, "-") {
-			g.sub, g.word, g.rest = strings.ToLower(w), args[i], args[i+1:]
-			return g
-		}
-		name, _, joined := strings.Cut(w, "=")
-		switch {
-		case gateGitFlags[w]:
-			g.movedRepo = g.movedRepo || gateGitRepoOptions[w]
-		case name == "--list-cmds" && joined:
-		case gateGitValueOptions[name] && (!joined || strings.HasPrefix(name, "--")):
-			g.movedRepo = g.movedRepo || gateGitRepoOptions[name]
-			if !joined {
-				i++
-			}
-		default:
-			g.unknown = true
-			return g
-		}
-	}
-	return g
-}
-
-// gitSegmentArgs returns the decoded words after git in a segment.
-func gitSegmentArgs(body string) []string {
-	var words []string
-	for _, cmd := range gateLexShell(gateEffectiveSegmentText(body)).cmds {
-		words = append(words, gateTexts(cmd.words)...)
-	}
-	if len(words) == 0 {
-		return nil
-	}
-	return words[1:]
-}
-
-// gitContactsRemote reports a subcommand that talks to a remote: fetch,
-// ls-remote, and `remote show <name>` without -n. -n counts only as an option
-// of show: after `--` it names a remote.
-func gitContactsRemote(g gitArgs) bool {
-	switch g.sub {
-	case "fetch", "ls-remote":
-		return true
-	case "remote":
-		show := slices.IndexFunc(g.rest, func(a string) bool { return !strings.HasPrefix(a, "-") })
-		if show < 0 || !strings.EqualFold(g.rest[show], "show") {
-			return false
-		}
-		named, options := false, true
-		for _, a := range g.rest[show+1:] {
-			switch {
-			case options && a == "--":
-				options = false
-			case options && a == "-n":
-				return false
-			case !options || !strings.HasPrefix(a, "-"):
-				named = true
-			}
-		}
-		return named
-	}
-	return false
-}
-
-// gateGitTransportSubs are the git subcommands, besides fetch and push, that
-// move objects or run a transport command.
-var gateGitTransportSubs = map[string]bool{"pull": true, "fetch-pack": true, "send-pack": true, "upload-pack": true, "receive-pack": true, "http-fetch": true, "http-push": true, "shell": true, "upload-archive": true, "clone": true}
-
-func wordsHold(words []string, want string) bool {
-	for _, w := range words {
-		if strings.EqualFold(gateDequote(w), want) {
+func gitWrites(args []string, masked string) bool {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		a := args[i]
+		// -c sets config such as core.pager or an alias, --config-env reads it
+		// from a variable and --exec-path swaps the git programs: all run code.
+		if strings.HasPrefix(a, "-c") || strings.HasPrefix(a, "--config-env") || strings.HasPrefix(a, "--exec-path") {
 			return true
 		}
+		if gateGitOptionWithValue[a] {
+			i++
+		}
+		i++
 	}
-	return false
-}
-
-// gitWrites judges the decoded words after git.
-func gitWrites(args []string) bool {
-	g := parseGitArgs(args)
-	if g.unknown {
-		return true
-	}
-	sub, rest := g.sub, g.rest
-	switch {
-	case sub == "":
+	if i >= len(args) {
 		return false
-	case sub == "fetch":
-		// A fetch takes no global option: `len(args)` counts any.
-		return len(args) != len(rest)+1 || !gitFetchIsPlain(rest)
-	case gateGitTransportSubs[sub] || strings.HasPrefix(sub, "remote-"):
-		return true
+	}
+	sub := strings.ToLower(args[i])
+	rest := args[i+1:]
+	switch {
+	case sub == "fetch" && gitFetchIsPlain(rest):
+		return false
 	case gateGitWriteSubs[sub]:
 		return true
 	case sub == "stash":
-		if len(rest) > 0 && (rest[0] == "show" || rest[0] == "list") {
-			return gitWritesOutput(rest)
+		if len(rest) > 0 && rest[0] == "show" {
+			return gateGitOutputRE.MatchString(masked)
 		}
-		return true
+		return len(rest) == 0 || rest[0] != "list"
 	case sub == "tag":
 		for _, r := range rest {
 			if r == "-l" || r == "--list" || strings.HasPrefix(r, "-n") || r == "--contains" || r == "--points-at" {
@@ -1259,126 +1068,32 @@ func gitWrites(args []string) bool {
 		return len(operands(rest)) > 0
 	case sub == "branch":
 		listing := false
-		var named []string
-		for i := 0; i < len(rest); i++ {
-			r := rest[i]
-			// The value of these is the next word, and may start with "-".
-			if gateGitBranchValueFlags[r] {
-				listing = listing || gateGitBranchListFlags[r]
-				i++
-				continue
-			}
-			if gitBranchWriteFlag(r) {
+		for _, r := range rest {
+			if gateGitBranchWriteFlags[r] {
 				return true
 			}
 			if gateGitBranchListFlags[r] {
 				listing = true
 			}
-			named = append(named, r)
 		}
-		return !listing && len(operands(named)) > 0
+		return !listing && len(operands(rest)) > 0
 	case sub == "config":
-		if slices.ContainsFunc(rest, gitConfigWriteFlag) {
-			return true
+		for _, r := range rest {
+			switch r {
+			case "--unset", "--unset-all", "--add", "--replace-all", "--edit", "-e", "--rename-section", "--remove-section":
+				return true
+			}
 		}
-		ops := operands(rest)
-		// git 2.46 names the actions as words: `git config edit`.
-		return len(ops) >= 2 || (len(ops) == 1 && (ops[0] == "edit" || ops[0] == "set" || ops[0] == "unset"))
+		return len(operands(rest)) >= 2
 	case sub == "grep":
-		return slices.ContainsFunc(beforeDoubleDash(rest), gitGrepOpensPager)
-	case sub == "difftool":
-		return gitHasArg(beforeDoubleDash(rest), gateGitExtcmdRE) || gitWritesOutput(rest)
-	case sub == "archive":
-		// -o writes a file, --remote and --exec run a transport.
-		return gitHasArg(rest, gateGitArchiveWriteRE)
+		return gateGitGrepPagerRE.MatchString(masked)
 	case sub == "ls-remote":
-		return gitHasArg(rest, gateGitUploadPackRE)
+		return gateGitUploadPackRE.MatchString(masked)
 	}
 	if subs, ok := gateGitSubSubWrites[sub]; ok && len(operands(rest)) > 0 {
 		return subs[strings.ToLower(operands(rest)[0])]
 	}
-	return gitWritesOutput(rest)
-}
-
-// gitHasArg matches re against each argument, read without the quotes and
-// backslashes bash removes.
-func gitHasArg(args []string, re *regexp.Regexp) bool {
-	for _, a := range args {
-		if re.MatchString(strings.ReplaceAll(gateDequote(a), `\`, "")) {
-			return true
-		}
-	}
-	return false
-}
-
-func beforeDoubleDash(args []string) []string {
-	if i := slices.Index(args, "--"); i >= 0 {
-		return args[:i]
-	}
-	return args
-}
-
-// gitConfigWriteFlag reports a `git config` flag that changes the file, a long
-// one also cut short.
-func gitConfigWriteFlag(flag string) bool {
-	name, _, _ := strings.Cut(flag, "=")
-	if name == "-e" {
-		return true
-	}
-	return len(name) >= 3 && strings.HasPrefix(name, "--") && slices.ContainsFunc([]string{"--unset", "--unset-all", "--add", "--replace-all", "--edit", "--rename-section", "--remove-section"}, func(full string) bool {
-		return strings.HasPrefix(full, name)
-	})
-}
-
-// gitGrepOpensPager reports `git grep -O[<pager>]`, also inside a cluster, and
-// `--open-files-in-pager` cut short: it runs the named program. A cluster ends
-// at a flag that takes a value.
-func gitGrepOpensPager(a string) bool {
-	if strings.HasPrefix(a, "--") {
-		name, _, _ := strings.Cut(a, "=")
-		return len(name) >= 4 && strings.Index("--open-files-in-pager", name) == 0
-	}
-	if !strings.HasPrefix(a, "-") {
-		return false
-	}
-	for _, c := range a[1:] {
-		switch {
-		case c == 'O':
-			return true
-		case strings.ContainsRune("efABCm", c):
-			return false
-		}
-	}
-	return false
-}
-
-// gitWritesOutput reports `--output=<file>`, `-o <file>` or `-o=<file>`.
-func gitWritesOutput(args []string) bool {
-	for i, a := range args {
-		if w := gateDequote(a); strings.HasPrefix(w, "-o=") || (w == "-o" && i+1 < len(args)) {
-			return true
-		}
-	}
-	return gitHasArg(args, gateGitOutputRE)
-}
-
-// gitBranchWriteFlag reports a `git branch` flag that changes a branch or the
-// config: a long one also cut short or with `=value`, a short one also inside
-// a cluster such as `-qd`.
-func gitBranchWriteFlag(flag string) bool {
-	name, _, _ := strings.Cut(gateDequote(flag), "=")
-	if gateGitBranchWriteFlags[name] {
-		return true
-	}
-	if !strings.HasPrefix(name, "--") {
-		return strings.HasPrefix(name, "-") && strings.ContainsAny(name, "dDmMcCfu")
-	}
-	for full := range gateGitBranchWriteFlags {
-		if len(name) >= 4 && strings.HasPrefix(full, name) {
-			return true
-		}
-	}
-	return false
+	return gateGitOutputRE.MatchString(masked)
 }
 
 func pkgWrites(head string, args []string) bool {

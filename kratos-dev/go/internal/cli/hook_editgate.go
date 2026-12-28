@@ -182,9 +182,8 @@ var (
 	// `--output=<file>` / `-o <file>` to create or truncate an arbitrary file.
 	// A shell redirect only catches `>`, so without this a read-only git command
 	// could write. (Verified live on git 2.56: diff/show/log/stash-show --output.)
-	// git takes a long option cut short, down to `--ou`. It is matched against
-	// one argument; `-o` is checked by gitWritesOutput.
-	gateGitOutputRE  = regexp.MustCompile(`^(?i:--ou(?:t(?:p(?:ut?)?)?)?)(?:=|$)`)
+	// `-o` is lowercase-only: git diff's read-only `-O<orderfile>` must not match.
+	gateGitOutputRE  = regexp.MustCompile(`(?:^|\s)(?:(?i:--output)(?:=|\s|$)|-o(?:=|\s))`)
 	gateFindActionRE = regexp.MustCompile(`(?i)(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprintf|fprint0|fprint|fls)\b`)
 	// gateFollowFlagRE matches `tail -f`/`-F`/`--follow`, which never returns
 	// and would hang the tool call until its timeout.
@@ -202,16 +201,11 @@ const odysseusWriteDenyReason = "Odysseus plans, Ares builds — save the plan, 
 const odysseusBashDenyReason = "Odysseus plan mode may only run read-only inspection commands; this command writes files, runs code, or changes git, network or browser state. Write the command into the plan for Ares to run instead of running it now. Planning is over? Spawn kratos:ares with the approved plan, or load Iris (Skill kratos:iris): either one ends plan mode."
 
 var (
-	// gateGitExtcmdRE matches `git difftool -x <cmd>` / `--extcmd`.
-	gateGitExtcmdRE = regexp.MustCompile(`^(?:-[dgy]*x|--ext)`)
-	// gateGitArchiveWriteRE matches the `git archive` flags that write a file
-	// (`-o<file>`, `--output` cut short) or contact a remote and name the
-	// program that serves it.
-	gateGitArchiveWriteRE = regexp.MustCompile(`^(?:-o|--o|--rem|--exe)`)
-	// gateGitUploadPackRE matches the ls-remote flags that name a program to
-	// run, cut short or with the value attached. It is matched against one
-	// argument.
-	gateGitUploadPackRE = regexp.MustCompile(`^(?:--u[a-z-]*(?:=|$)|--exe[a-z]*(?:=|$)|-[htq]*u)`)
+	// gateGitGrepPagerRE matches `git grep -O[<pager>]` /
+	// `--open-files-in-pager[=<pager>]`, which runs the named program.
+	gateGitGrepPagerRE = regexp.MustCompile(`(?:^|\s)(?:-O\S*|--open-files-in-pager\b\S*)`)
+	// gateGitUploadPackRE matches the ls-remote flags that name a program to run.
+	gateGitUploadPackRE = regexp.MustCompile(`(?i)(?:^|\s)(?:--upload-pack|--exec|-u)(?:=|\s|$)`)
 
 	// gateLoaderArgsRE is the argument list of a god loader: `agent load <god>
 	// --resolve --part body`, `agent protocol <god>`. Words and flags only.
@@ -320,7 +314,7 @@ var credentialLeadingEnvVarRE = regexp.MustCompile(`(?i)^(?:PGPASSWORD|SQLCMDPAS
 // subcommand only turns rtk's own output filtering off), a timing prefix,
 // `sudo`, Git Bash's `winpty` TTY wrapper, and `env` (its own VAR=value
 // arguments are peeled off one at a time by gateLeadingAssignmentRE below).
-var gateWrapperHeadRE = regexp.MustCompile(`(?i)^\s*(?:rtk(?:\s+proxy)?|time|sudo|winpty|env|builtin)\b\s*`)
+var gateWrapperHeadRE = regexp.MustCompile(`(?i)^\s*(?:rtk(?:\s+proxy)?|time|sudo|winpty|env)\b\s*`)
 
 // gateCommandWrapperRE matches the `command` builtin, except `command -v`:
 // that form only checks whether a program exists and never runs it, so it is
@@ -332,7 +326,7 @@ var gateCommandWrapperRE = regexp.MustCompile(`(?i)^\s*command\s+(?:-v\b)?`)
 // token — env's own arguments, or a bare assignment before the real command
 // (`PGPASSWORD=hunter2 psql …`) — so the head resolved below is the program
 // actually running, not the variable being set.
-var gateLeadingAssignmentRE = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]\s]*\])?\+?=\S*\s*`)
+var gateLeadingAssignmentRE = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*=\S*\s*`)
 
 // gateStripCommandWrappers strips only transparent wrapper tokens — rtk (and
 // rtk proxy), a timing prefix, sudo, winpty, env, and command (unless
