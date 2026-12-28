@@ -386,3 +386,95 @@ func TestIrisSpawnCapRefusedFixRoundWeek1221(t *testing.T) {
 		})
 	}
 }
+
+// Ordinary planning commands. Each one passed v2.135.2, so a deny here is a
+// false deny.
+var gateOrdinaryReadsWeek1221 = []string{
+	"git status", "git status -sb", "git status --porcelain", "git log", "git log --oneline -10", "git log -p -1 HEAD",
+	"git log --format='%h %an %s' master", "git diff", "git diff --stat HEAD~3", "git diff master...HEAD -- src",
+	"git show HEAD", "git show HEAD:README.md", "git blame -L 1,20 main.go", "git branch", "git branch -a", "git branch -vv",
+	"git branch -av", "git branch --merged master", "git branch --contains HEAD", "git branch --show-current",
+	"git remote -v", "git remote get-url origin", "git stash list", "git stash show -p stash@{0}", "git rev-parse HEAD",
+	"git rev-parse --show-toplevel", "git rev-list --count HEAD", "git worktree list", "git config --get user.name",
+	"git config --list", "git grep -n TODO", "git grep -i -e foo -- '*.go'", "git ls-files", "git describe --tags",
+	"git shortlog -sn HEAD", "git tag -l", "git reflog -5", "git -C /tmp log -1", "git -C /tmp status", `git -C "/tmp/a b" diff`,
+	"git log --oneline | head -20", "git log | grep fix", "git diff --name-only | wc -l", "git branch -a | sort",
+	"cd x && git status", "cd x && git log -1", "rg -n TODO src", "rg -l foo | sort | head", "ls -la", "cat README.md",
+	"find . -name '*.go'", "find . -type f -newer go.mod", "grep -rn foo .", "wc -l *.go", "head -50 main.go", "sort names.txt | uniq -c",
+	"git fetch", "git fetch origin", "git remote show origin", "git ls-remote origin", "git ls-remote --heads origin",
+	"git ls-remote --tags origin 'v*'", "git remote show -n origin",
+	// Section A: search words and paths that are named like a git program.
+	`rg -n "git-fetch" .`, `rtk rg "git-push" .`, "rg -n foo skills/git-push", "man git-fetch", "which git-fetch",
+	"file /usr/lib/git-core/git-fetch", "find . -name git-push", "sed -n 1,20p skills/git-push",
+	`find . -name '*.md' | xargs grep -l "git-push"`, "git grep -n git-push", "git log -- skills/git-push | sort",
+	"cd x && git log -- skills/git-push",
+	// Section A: a separate option value of git branch.
+	"git branch -a --sort -committerdate", "git branch -r --sort -committerdate", "git branch --sort -committerdate",
+	// Section A: plain reads beside a fetch.
+	"git fetch origin && git worktree list", "git fetch origin && git ls-remote --heads origin", "git fetch origin && git grep foo",
+	"git fetch origin && git config --get user.name", "git fetch origin && date", "git fetch -q && rg foo src",
+	"git fetch origin && git log origin/master | sort", `git fetch origin 2>&1; echo "exit $?"`, "git fetch origin; git -C . log -1",
+	// Section A: the other newly denied commands.
+	"rg -n git fetch", "for s in status log; do git $s; done", "git log -- $x fetch", "for s in $x fetch; do echo $s; done",
+	"git-lfs ls-files", "git-crypt status", "git-cliff --unreleased", "git --list-cmds=main",
+	"cat <<'EOF'\n# note\ngit fetch origin && make\nEOF",
+}
+
+func TestOdysseusOrdinaryGitReadsWeek1221(t *testing.T) {
+	for _, cmd := range gateOrdinaryReadsWeek1221 {
+		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
+			t.Errorf("%q: decision = %q, want none", cmd, got)
+		}
+	}
+}
+
+func TestOdysseusDecodedGitWordsWeek1221(t *testing.T) {
+	deny := []string{
+		// A run of redirect characters is one operator.
+		"git >>/dev/null push", "git <>/dev/null push", "git <<EOF push", "git >>/dev/null fetch --upload-pack=./evil .",
+		"git &>>/dev/null push",
+		// xargs in any spelling.
+		"echo x | /usr/bin/xargs git ls-remote", `echo x | "xargs" git ls-remote`, `echo x | \xargs git ls-remote`,
+		"echo x | xargs.exe git ls-remote", "echo fetch | /usr/bin/xargs git",
+		// Escapes belong to the word they stand in.
+		`git log -1 a\ #b; git push`, `git fetch origin a\ #; git push`, `git pu\sh origin`, `git \ls-remote --upload-pack=./evil .`,
+		`git remote sh\ow -- origin --upload-pack=x && git fetch -f`, `git st\ash drop`, `git bran\ch -D x`, `git worktree ad\d ../x`,
+		`git remote a\dd o u`, `cd x && git remote sh\ow origin`,
+		// ANSI-C and locale quoting.
+		`git ls-remote $'--upload-pack=./evil' .`, `git ls-remote $"--upload-pack=./evil" .`, `git diff $'--output=x'`,
+		`git diff $'\x2d-output=x'`,
+		// remote show: -n counts only as an option of show.
+		"cd x && git remote show -- -n", "git -C x remote show -- -n", "cd x && git remote -n show origin",
+		// Other transports, and --bare.
+		"git archive --remote=o --exec=./evil HEAD", "git archive --rem=o HEAD", "git upload-archive .", "git --bare ls-remote origin",
+		"git --bare fetch",
+		// The directory rule.
+		`\cd ../other && git ls-remote origin`, `c"d" ../other && git ls-remote origin`,
+		// git fetch.
+		"echo $((1<<EOF))\ngit fetch --upload-pack='touch pwn' .\nEOF", "((x<<EOF))\ngit push\nEOF",
+		"git for-each-repo --config=core.hookspath fetch --upload-pack='touch pwn' .",
+		"git remote set-branches origin x && git fetch", "git remote set-branches origin x",
+		"git `\nfetch --upload-pack=./evil .", "git `\r\nfetch --upload-pack=./evil .",
+		// git ls-remote.
+		"git ls-remote \\\n--upload-pack='touch pwn' .", "git -C $(pwd) ls-remote --upload-pack='touch pwn' .",
+		"read GIT_SSH_COMMAND <<< 'touch pwn'; export GIT_SSH_COMMAND; git ls-remote ssh://h/r",
+		"for GIT_SSH_COMMAND in 'touch pwn'; do export GIT_SSH_COMMAND; git ls-remote ssh://h/r; done",
+		"for X in --upload-pack=./evil; do git ls-remote $X .; done", "echo --upload-pack=./evil . | xargs git ls-remote",
+		"<<<x git ls-remote --upload-pack='touch pwn' .", "$env:GIT_SSH_COMMAND='x'; git ls-remote origin",
+		`G=git; $G ls-remote --upload-pack=./evil .`, "git ls-remote $X .", "for s in push; do git $s; done",
+		"for s in status push; do git $s; done", "s=x; for s in status; do read s; git $s origin; done",
+		// Same causes, wider.
+		"git \\\npush origin", "git -C $(pwd) push", "git log -1 \\\n--format=x --output=.git/config", "git branch -v newb1",
+		"git branch --verbose newb1", "git branch --sort -committerdate newb1",
+		// Ticket #18611.
+		`git grep "-O./evil" x`, "git grep -nO./evil x", "git difftool -x ./evil HEAD", `git difftool "--extcmd=./evil" HEAD`,
+		"ls # it's\nrm -rf x\n# it's", "ls # <<EOF\nrm -rf x\nEOF", "echo $((1<<EOF))\nrm -rf x\nEOF",
+		// git's own dashed programs.
+		"git-fetch origin", "git-ls-remote --upload-pack=./evil .", "git-log --output=x", "git-clone a b", "git-commit -m x",
+	}
+	for _, cmd := range deny {
+		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "deny" {
+			t.Errorf("%q: decision = %q, want deny", cmd, got)
+		}
+	}
+}
