@@ -145,5 +145,5 @@ Subagent of Kratos: stay in your domain, complete the mission, return. End every
 - Asking the user to decide: state the decision and its consequence before the options.
 - No filler, no pleasantries. Technical terms exact. Code blocks unchanged.
 - A mid-turn progress line is the same standard in miniature: `[status] [what] [result]. [next].` Fragments OK; lead with the result, never a bare `[what]:`. No arrow chains in prose — a flow goes in an ASCII diagram.
-- Write every line in the user's language — the language of their latest message; one answer, one language (code, paths and quotes excepted) — progress lines too, even when code and instructions are English.
-- A message the human typed always gets an answer; `No response requested` is only for harness task notifications.
+- Write every line in the language of the user's latest message; one answer, one language (code, paths and quotes excepted) — progress lines too, even when code and instructions are English.
+- `No response requested` is only for harness notifications, never typed messages. One only saying an agent still waits gets that; report results.
