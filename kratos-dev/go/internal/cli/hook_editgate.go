@@ -163,7 +163,10 @@ var (
 	// (`2>&1`, `1>&2`, `>&2`). It is stripped before the segment split, not
 	// after: the `&` in `2>&1` is a segment separator, so `ls 2>&1 | grep x`
 	// would otherwise be cut into `ls 2`, `1 ` and ` grep x` and denied.
-	gateInertRedirectRE = regexp.MustCompile(`(?i)\s*\d?>\s*(?:/dev/null|nul)\b|\s*\d?>&\d`)
+	// The leading blank run is spaces and tabs only: `\s*` also ate a line
+	// break, which joined `ls` and a following `>&2 rm x` into one harmless
+	// looking command (2026-12-28 review).
+	gateInertRedirectRE = regexp.MustCompile(`(?i)[ \t]*\d?>\s*(?:/dev/null|nul)\b|[ \t]*\d?>&\d`)
 	// gateFindActionRE matches the find actions that delete, run a program, or
 	// write a file. The -fprint family is easy to miss: `find . -fprintf out
 	// "%p"` needs no shell redirect to create a file.
@@ -611,10 +614,26 @@ func editGateDecisionWith(input preToolUseInput, extra gateToolExtra, ledger map
 		return res
 	}
 	if credAsks {
+		// A spawned agent runs in the background: nobody sees its permission
+		// prompt, so an "ask" there parks the agent until the user comes back
+		// (the week of 2026-12-21 lost about 12 hours this way, every time on
+		// a local test database). A psql command that provably targets this
+		// machine passes (hook_credential_local.go); anything else is denied,
+		// so the agent hands the question back at once.
+		if gateIsSpawned(input) {
+			if input.ToolName == "Bash" && credentialGuardLocalOnly(input.ToolInput.Command) {
+				return res
+			}
+			return editGateResult{Decision: "deny", Reason: credentialGuardSpawnedReason}
+		}
 		return credResult
 	}
 	return res
 }
+
+// credentialGuardSpawnedReason is the deny text for a spawned agent whose
+// command trips the credential guard.
+const credentialGuardSpawnedReason = "This command reads or uses stored credentials. A spawned agent cannot wait for the user's permission, so only one form passes here: `[cd <dir> &&] PGPASSWORD=<pw> psql -h localhost <flags> [| head, tail, grep, wc or cat]`, with no variables, no other program in the command, no backslash command in -c except a describe or list one, one line only, and redirects only at the end (a file, /dev/null or `2>&1`). Write a local test-database call in that form. For anything else do not retry: finish what you can without it, and name the exact command in your hand-back so the orchestrator can run it or ask the user."
 
 // editGateDecisionRest is every rule but the credential guard: the steps
 // editGateDecision used to run directly, before the guard's ask had to wait
@@ -661,8 +680,19 @@ func editGateDecisionRest(input preToolUseInput, extra gateToolExtra, ledger map
 		target := strings.TrimSpace(input.ToolInput.SubagentType)
 		res := editGateResult{}
 		if god == "iris" {
-			deny, spawns := irisSpawnCapScoped(ledger, target, gateSpawnScope(extra.Prompt, target))
-			if deny {
+			scope := gateSpawnScope(extra.Prompt, target)
+			// A fix round the harness refused never ran, so it earns no
+			// re-review: read the ledger without it.
+			capLedger := ledger
+			if strings.Contains(strings.ToLower(target), "hermes") && spawnLastAttemptRefused(input.TranscriptPath, "kratos:ares", gateSpawnScope(extra.Prompt, "kratos:ares")) {
+				capLedger = ledgerWithoutFixRound(ledger)
+			}
+			deny, spawns := irisSpawnCapScoped(capLedger, target, scope)
+			// The count is written before the harness decides: a spawn the
+			// auto-mode classifier then refused never ran, so the retry is
+			// the same round, not a new one (2026-12-23 08:52: the retry of a
+			// refused Hermes was denied and the user waited 20 minutes).
+			if deny && !spawnLastAttemptRefused(input.TranscriptPath, target, scope) {
 				return editGateResult{Decision: "deny", Reason: irisSpawnCapReason}
 			}
 			res.TurnSpawns = spawns
@@ -1534,9 +1564,26 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// irisSpawnCapReason is the deny text for a second review or fix round in one
-// user turn.
-const irisSpawnCapReason = "One review and one fix round per user turn. Report the findings and ask: re-review, ticket, or stop. A new user message or an AskUserQuestion answer starts the next round; a parallel review of another worktree carries its own `WORKTREE: <path>` line, and a parallel review of another module in the same worktree carries its own `SCOPE: <module>` line."
+// ledgerWithoutFixRound returns a shallow copy of the ledger whose turn_spawns
+// hold no Ares fix round, scoped or not. The caller's ledger is not changed.
+func ledgerWithoutFixRound(ledger map[string]any) map[string]any {
+	out := make(map[string]any, len(ledger))
+	for k, v := range ledger {
+		out[k] = v
+	}
+	spawns := ledgerTurnSpawns(ledger)
+	for k := range spawns {
+		if k == "ares" || strings.HasPrefix(k, "ares@") {
+			delete(spawns, k)
+		}
+	}
+	out[ledgerKeyTurnSpawns] = spawns
+	return out
+}
+
+// irisSpawnCapReason is the deny text for a second fix round, a second review
+// with no fix before it, or a third review in one user turn.
+const irisSpawnCapReason = "One review, one fix round and one re-review per user turn. Report the findings and ask: re-review, ticket, or stop. A new user message or an AskUserQuestion answer starts the next round; a parallel review of another worktree carries its own `WORKTREE: <path>` line, and a parallel review of another module in the same worktree carries its own `SCOPE: <module>` line."
 
 // The spawn cap counts an inline Iris's Hermes spawns, and the Ares spawns
 // that follow a Hermes spawn, in the ledger's turn_spawns. It reports whether
@@ -1569,7 +1616,23 @@ func irisSpawnCapScoped(ledger map[string]any, target, scope string) (bool, map[
 	}
 	switch name {
 	case "hermes":
-		if spawns["hermes"] >= 1 && repeat() {
+		// One re-review follows the fix round without a question: review,
+		// fix, re-review. The user approved every one of 6 such questions in
+		// the week of 2026-12-21, about 3 hours of idle pipeline. A second
+		// review with no fix in between, and a third review, still trip.
+		limit := 1
+		fixed := spawns["ares"] >= 1
+		if scoped != "" {
+			fixed = spawns["ares@"+scope] >= 1
+		}
+		if fixed {
+			limit = 2
+		}
+		over := spawns["hermes"] >= limit
+		if scoped != "" {
+			over = spawns["hermes"] >= 1 && spawns[scoped] >= limit
+		}
+		if over {
 			return true, nil
 		}
 	case "ares":

@@ -114,7 +114,7 @@ func TestOdysseusReadOnlyWeek1109(t *testing.T) {
 		`git switch -c y`,
 		`git checkout -b y`,
 		`mkdir d && cat > d/x`,
-		`git fetch`,
+		`git fetch --prune`,
 		`fd -x rm {}`,
 		`fd --exec rm`,
 		`fd -X rm`,

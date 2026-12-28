@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -32,8 +34,34 @@ var tierShortForms = map[string]string{
 	"T8": "T8_maintainable",
 }
 
+// hermesChecklistFileRE matches the only file names --file accepts, so the
+// flag cannot point the command at any other JSON file.
+var hermesChecklistFileRE = regexp.MustCompile(`^hermes-checklist(?:-[A-Za-z0-9_-]+)?\.json$`)
+
+// resolveHermesChecklist returns the checklist path: the --file value when one
+// is given (the SubagentStart hook prints it), otherwise the file found from
+// the current directory.
+func resolveHermesChecklist(file string) (string, error) {
+	if file != "" {
+		if !hermesChecklistFileRE.MatchString(filepath.Base(file)) {
+			return "", fmt.Errorf("--file %s is not a hermes-checklist file", file)
+		}
+		if _, err := os.Stat(file); err != nil {
+			return "", fmt.Errorf("--file: %w", err)
+		}
+		return file, nil
+	}
+	cwd, _ := os.Getwd()
+	path := findHermesChecklist(cwd)
+	if path == "" {
+		return "", fmt.Errorf("hermes-checklist.json not found under %s; pass --file with the TIER CHECKLIST FILE path the SubagentStart hook printed", cwd)
+	}
+	return path, nil
+}
+
 func hermesListCheckCmd() *cobra.Command {
-	return &cobra.Command{
+	var file string
+	cmd := &cobra.Command{
 		Use:   "check <tier>",
 		Short: "Mark a Hermes review tier complete in hermes-checklist.json",
 		Long:  "Accepts short form (T1–T8) or full key (T1_correct–T8_maintainable).",
@@ -48,10 +76,9 @@ func hermesListCheckCmd() *cobra.Command {
 				return fmt.Errorf("invalid tier %q (valid short forms: T1–T8, or full keys: %s)", args[0], strings.Join(tierOrder, ", "))
 			}
 
-			cwd, _ := os.Getwd()
-			path := findHermesChecklist(cwd)
-			if path == "" {
-				return fmt.Errorf("hermes-checklist.json not found under %s; SubagentStart hook may not have run", cwd)
+			path, err := resolveHermesChecklist(file)
+			if err != nil {
+				return err
 			}
 
 			data, err := os.ReadFile(path)
@@ -79,17 +106,19 @@ func hermesListCheckCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&file, "file", "", "Checklist path (the TIER CHECKLIST FILE the SubagentStart hook printed)")
+	return cmd
 }
 
 func hermesListShowCmd() *cobra.Command {
-	return &cobra.Command{
+	var file string
+	cmd := &cobra.Command{
 		Use:   "show",
 		Short: "Print the current hermes-checklist.json",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cwd, _ := os.Getwd()
-			path := findHermesChecklist(cwd)
-			if path == "" {
-				return fmt.Errorf("hermes-checklist.json not found under %s", cwd)
+			path, err := resolveHermesChecklist(file)
+			if err != nil {
+				return err
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -99,4 +128,6 @@ func hermesListShowCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&file, "file", "", "Checklist path (the TIER CHECKLIST FILE the SubagentStart hook printed)")
+	return cmd
 }

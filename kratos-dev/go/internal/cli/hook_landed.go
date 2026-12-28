@@ -102,3 +102,59 @@ func gitCommitExists(dir, hash string) error {
 
 // landedAbsPathRE matches an absolute POSIX, UNC or drive-letter path.
 var landedAbsPathRE = regexp.MustCompile(`^(?:[/\\]|[A-Za-z]:)`)
+
+// landedMissionDir returns the directory the agent's own first prompt names on
+// its `WORKTREE:` line, or "". The directory must be absolute and exist. It may
+// be a worktree of the session repository or a separate repository: the landed
+// gate only reads from it.
+func landedMissionDir(input subagentStopInput) string {
+	prompt := gateFirstUserText(gateReadTranscriptHead(subagentHandbackTranscriptPath(input)))
+	m := gateWorktreeLineRE.FindStringSubmatch(prompt)
+	if m == nil {
+		return ""
+	}
+	value := strings.TrimLeft(m[1], "`\"'")
+	if end := strings.IndexAny(value, " \t"); end >= 0 {
+		value = value[:end]
+	}
+	value = strings.TrimRight(value, "`\"'.,;")
+	if !landedAbsPathRE.MatchString(value) {
+		return ""
+	}
+	if st, err := os.Stat(value); err != nil || !st.IsDir() {
+		return ""
+	}
+	return value
+}
+
+// landedRepoDir returns the directory the landed and comment gates read the
+// reported commit from. A `(repo <path>)` location on the Landed line wins and
+// is left to aresLandedGateFailure to check. Without one, the session
+// directory is used unless the commit is absent there and present in the
+// mission's `WORKTREE:` directory — the agent worked in another repository or
+// worktree, as its mission told it to.
+func landedRepoDir(report, cwd, mission string) string {
+	m := landedLineRE.FindStringSubmatch(report)
+	if m == nil {
+		return cwd
+	}
+	if loc := strings.Trim(strings.TrimSpace(firstNonEmpty(m[3], m[4])), "`\"'"); loc != "" {
+		if st, err := os.Stat(loc); err == nil && st.IsDir() {
+			return loc
+		}
+		return cwd
+	}
+	if mission == "" {
+		return cwd
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return cwd
+	}
+	if cwd != "" && isGitWorkTree(cwd) && gitCommitExists(cwd, m[2]) == nil {
+		return cwd
+	}
+	if isGitWorkTree(mission) && gitCommitExists(mission, m[2]) == nil {
+		return mission
+	}
+	return cwd
+}

@@ -1018,7 +1018,7 @@ func writeHermesChecklist(t *testing.T, path string, tiers map[string]bool) {
 // is unchanged, and only reset it for a genuinely new spawn.
 func TestHermesStartPreservesChecklistAcrossResume(t *testing.T) {
 	cwd := t.TempDir()
-	checklistPath := filepath.Join(cwd, ".claude", "tmp", "hermes-checklist.json")
+	checklistPath := filepath.Join(cwd, ".claude", "tmp", "hermes-checklist-hermes-1.json")
 
 	if err := handleHermesStart(subagentStartInput{AgentID: "hermes-1", AgentType: "hermes", Cwd: cwd}); err != nil {
 		t.Fatalf("initial spawn: %v", err)
@@ -1076,9 +1076,14 @@ func TestHermesStartPreservesChecklistAcrossResume(t *testing.T) {
 		BlockCount int             `json:"block_count"`
 		Tiers      map[string]bool `json:"tiers"`
 	}
-	raw, err = os.ReadFile(checklistPath)
+	// The new spawn has a checklist file of its own, so two Hermes that run at
+	// once never share one; the first agent's file keeps its progress.
+	raw, err = os.ReadFile(filepath.Join(cwd, ".claude", "tmp", "hermes-checklist-hermes-2.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if kept, ok := readHermesChecklistState(checklistPath); !ok || kept.BlockCount != 1 || !kept.Tiers["T1_correct"] {
+		t.Errorf("first agent's checklist changed after a second spawn: %+v", kept)
 	}
 	if err := json.Unmarshal(raw, &fresh); err != nil {
 		t.Fatal(err)

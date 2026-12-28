@@ -62,7 +62,9 @@ func gitPathOutput(out []byte) (string, bool) {
 	if s == "" || strings.HasPrefix(s, "--") || strings.ContainsAny(s, "\r\n") {
 		return "", false
 	}
-	if !filepath.IsAbs(filepath.FromSlash(s)) && !strings.HasPrefix(s, "/") {
+	// landedAbsPathRE also takes a drive-letter path on a non-Windows host:
+	// filepath.IsAbs refuses it there, and a Windows git run from WSL prints one.
+	if !filepath.IsAbs(filepath.FromSlash(s)) && !landedAbsPathRE.MatchString(s) {
 		return "", false
 	}
 	return s, true

@@ -215,7 +215,7 @@ func handbackSizeFailure(message, agent string) (string, bool) {
 	if agent == "hermes" {
 		where = rewriteStateText(".claude/feature/<name>/code-review.md or .claude/tmp/hermes-review-<timestamp>.md")
 	}
-	return fmt.Sprintf("report is %d chars (cap %d) — write the full report to %s, then hand back only the summary block and that path", n, max, where), true
+	return fmt.Sprintf("report is %d chars (cap %d, %d over) — do not trim it a few lines at a time: write the full report to %s, then hand back only the summary block and that path", n, max, n-max, where), true
 }
 
 // handbackChildState is what one scan of an agent's own transcript says about

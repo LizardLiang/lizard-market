@@ -246,6 +246,12 @@ func odysseusShellWriteKind(command, root string) shellWriteKind {
 	if gatePSMethodWriteRE.MatchString(maskQuotedNested(c)) {
 		return shellWriteFound
 	}
+	// The segment walk cuts at a brace, so `git fetch origin {a:b,c:d}` would
+	// reach gitFetchIsPlain as `git fetch origin`; bash expands the braces
+	// into refspecs or flags (2026-12-28 review).
+	if gitFetchBraceRE.MatchString(maskQuotedNested(c)) {
+		return shellWriteFound
+	}
 	segs, flatRaw, flatMasked := flattenShellSegments(c)
 	if countAssignmentSegments(segs) > gateMaxAssignments {
 		return shellWriteFound
@@ -920,6 +926,33 @@ func opensPlanPageWithBrowser(args []string) bool {
 	return page
 }
 
+// gitFetchPlainArgRE matches a remote or branch name: no colon (so no refspec
+// that writes a local branch and no `ext::` transport) and no leading dash.
+var gitFetchPlainArgRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
+
+// gitFetchBraceRE matches a git fetch with an unquoted brace later in the same
+// simple command.
+var gitFetchBraceRE = regexp.MustCompile(`\bgit\b[^;&|\r\n]*\bfetch\b[^;&|\r\n]*[{}]`)
+
+// gitFetchIsPlain reports whether a `git fetch` only updates remote-tracking
+// refs: the planner reads the latest remote state before it plans (3 denials
+// in the week of 2026-12-21; the user lifted the 2026-11-09 ban on
+// 2026-12-28). Any flag but --all, --tags and --quiet stays a write: --prune
+// deletes refs, --upload-pack runs a program, -f and a refspec rewrite local
+// branches.
+func gitFetchIsPlain(rest []string) bool {
+	for _, a := range rest {
+		switch a {
+		case "--all", "--tags", "-q", "--quiet":
+			continue
+		}
+		if !gitFetchPlainArgRE.MatchString(a) {
+			return false
+		}
+	}
+	return true
+}
+
 func gitWrites(args []string, masked string) bool {
 	i := 0
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
@@ -940,6 +973,8 @@ func gitWrites(args []string, masked string) bool {
 	sub := strings.ToLower(args[i])
 	rest := args[i+1:]
 	switch {
+	case sub == "fetch" && gitFetchIsPlain(rest):
+		return false
 	case gateGitWriteSubs[sub]:
 		return true
 	case sub == "stash":

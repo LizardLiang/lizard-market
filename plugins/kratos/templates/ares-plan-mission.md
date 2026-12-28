@@ -17,7 +17,7 @@ REQUIREMENTS: Read the plan file first and treat it as the execution contract. R
 Rules the orchestrator keeps on its side:
 
 - `run:` in the plan frontmatter sets the phase cadence — `all-phases` chains every phase with one progress line per checkpoint; `per-phase` reports and waits. Never ask "continue?" under `all-phases`.
-- One review and one fix round per user turn; findings from a second reviewer start their own round — never `SendMessage` them into a running Ares.
+- One review, one fix round and one re-review per user turn — run the re-review after the fix without asking; findings from a second reviewer start their own round — never `SendMessage` them into a running Ares.
 
 After every hand-back, work this ordered list. It replaces the review offer (Post-Task rule 3) and the spec-promotion offer (rule 6) of `commands/quick.md` for plan missions, so the user answers each question once. The ticket note (rule 2) and its question stay as they are.
 

@@ -64,7 +64,8 @@ func TestIrisSpawnCap(t *testing.T) {
 }
 
 // The ledger records only hermes and the post-hermes ares spawns, in the order
-// the hook runs: impl Ares, Hermes, one fix Ares pass; a second fix Ares denies.
+// the hook runs: impl Ares, Hermes, one fix Ares, one re-review Hermes pass; a
+// second fix Ares and a third Hermes deny.
 func TestIrisSpawnCapSequence(t *testing.T) {
 	ledger := irisLedger()
 	ledger["inline_god"] = "iris"
@@ -82,7 +83,10 @@ func TestIrisSpawnCapSequence(t *testing.T) {
 		god  string
 		deny bool
 	}{
-		{"kratos:ares", false}, {"kratos:hermes", false}, {"kratos:ares", false}, {"kratos:ares", true}, {"kratos:hermes", true},
+		{"kratos:ares", false}, {"kratos:hermes", false}, {"kratos:ares", false}, {"kratos:ares", true},
+		// One re-review follows the fix round; a third review and a second fix
+		// round do not.
+		{"kratos:hermes", false}, {"kratos:hermes", true}, {"kratos:ares", true},
 	} {
 		if got := spawn(step.god); got != step.deny {
 			t.Fatalf("step %d (%s): deny = %v, want %v", i, step.god, got, step.deny)

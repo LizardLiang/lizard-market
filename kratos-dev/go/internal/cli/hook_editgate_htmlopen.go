@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -40,12 +39,14 @@ func htmlOpenGuardDecision(toolName, command string) (editGateResult, bool) {
 	if target, ok := htmlOpenInCommand(stripHereStrings(stripHeredocBodies(trimmed)), 0); ok {
 		shown := htmlOpenShownTarget(target)
 		if toolName != "PowerShell" {
-			shown = filepath.ToSlash(shown)
+			// Not filepath.ToSlash: on Linux and WSL it leaves a backslash
+			// as it is, and Bash would then eat it.
+			shown = gateSlashPath(shown)
 		}
 		if strings.ContainsAny(shown, " \t") {
 			shown = `"` + shown + `"`
 		}
-		bin := "'" + filepath.ToSlash(kratosBinPath()) + "'"
+		bin := "'" + gateSlashPath(kratosBinPath()) + "'"
 		if toolName == "PowerShell" {
 			bin = "& " + bin
 		}

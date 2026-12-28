@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -43,6 +44,14 @@ func openBrowserCandidates(goos string, env func(string) string) [][]string {
 			edge = append(edge, filepath.Join(root, "Microsoft", "Edge", "Application", "msedge.exe"))
 		}
 		return [][]string{append(chrome, "chrome"), append(edge, "msedge")}
+	case "wsl":
+		// WSL: the user's browser is the Windows one, reached through the
+		// /mnt/c mount or interop on PATH. The Linux browsers stay as a last
+		// resort, for a distro with no Windows browser in reach.
+		chrome := []string{"/mnt/c/Program Files/Google/Chrome/Application/chrome.exe", "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe", "chrome.exe"}
+		edge := []string{"/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe", "msedge.exe"}
+		linux := openBrowserCandidates("linux", env)
+		return [][]string{chrome, edge, linux[0], linux[1]}
 	case "darwin":
 		return [][]string{{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}, {"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"}}
 	}
@@ -59,6 +68,19 @@ func openFileURL(abs string) string {
 	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
+// openWSLDriveRE matches a path on a Windows drive mounted in WSL.
+var openWSLDriveRE = regexp.MustCompile(`^/mnt/([a-zA-Z])(/.*)?$`)
+
+// openWSLFileURL turns a WSL path into a file URL a Windows browser can read:
+// a /mnt/<drive> path becomes file:///C:/..., any other path goes through the
+// \\wsl.localhost\<distro> share.
+func openWSLFileURL(abs, distro string) string {
+	if m := openWSLDriveRE.FindStringSubmatch(abs); m != nil {
+		return openFileURL(strings.ToUpper(m[1]) + ":" + firstNonEmpty(m[2], "/"))
+	}
+	return (&url.URL{Scheme: "file", Host: "wsl.localhost", Path: "/" + distro + abs}).String()
+}
+
 // openTarget opens path and returns the name of the program it started. An
 // .html file goes to Chrome, then Edge, then the OS default handler.
 func openTarget(path, goos string, env func(string) string) (string, error) {
@@ -69,12 +91,20 @@ func openTarget(path, goos string, env func(string) string) (string, error) {
 	if _, err := os.Stat(abs); err != nil {
 		return "", fmt.Errorf("open: %w", err)
 	}
+	distro := env("WSL_DISTRO_NAME")
+	if goos == "linux" && distro != "" {
+		goos = "wsl"
+	}
 	if strings.EqualFold(filepath.Ext(abs), ".html") {
 		fileURL := openFileURL(abs)
 		for _, names := range openBrowserCandidates(goos, env) {
 			for _, name := range names {
 				if prog, ok := openLookup(name); ok {
-					if err := openLauncher(prog, fileURL); err == nil {
+					target := fileURL
+					if goos == "wsl" && strings.HasSuffix(prog, ".exe") {
+						target = openWSLFileURL(abs, distro)
+					}
+					if err := openLauncher(prog, target); err == nil {
 						return prog, nil
 					}
 				}

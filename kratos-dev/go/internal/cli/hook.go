@@ -793,10 +793,14 @@ func handleHermesStart(input subagentStartInput) error {
 		cwd, _ = os.Getwd()
 	}
 
+	checklistName := "hermes-checklist.json"
 	checklistDir, err := findActiveFeatureDir(cwd)
 	if err != nil || checklistDir == "" {
-		// Fall back to .claude/tmp/
+		// Fall back to .claude/tmp/. Every review without an active feature
+		// lands here, so the file carries the agent id: two Hermes that run
+		// at once must not share one checklist.
 		checklistDir = tmpRoot(cwd)
+		checklistName = hermesFallbackChecklistName(input.AgentID)
 		debugLog("hermes-start: no active feature found, using fallback dir: %s", checklistDir)
 	}
 
@@ -805,7 +809,7 @@ func handleHermesStart(input subagentStartInput) error {
 		return outputSubagentStartContext(todoQualityGate)
 	}
 
-	checklistPath := filepath.Join(checklistDir, "hermes-checklist.json")
+	checklistPath := filepath.Join(checklistDir, checklistName)
 
 	tiers := map[string]bool{
 		"T1_correct":      false,
@@ -857,10 +861,11 @@ func handleHermesStart(input subagentStartInput) error {
 	additionalContext := fmt.Sprintf(
 		"TIER CHECKLIST FILE: %s\n"+
 			"After each tier review run (Bash tool, do NOT edit the file directly):\n"+
-			"  '%s' hermes-list check T1   # after T1, T2 for T2, … T8 for T8\n"+
+			"  '%s' hermes-list check T1 --file '%s'   # after T1, T2 for T2, … T8 for T8\n"+
+			"Keep --file on every call: without it the command searches from the current directory.\n"+
 			"Run immediately after each tier — not in a batch at the end.\n"+
 			"A hook verifies all 8 tiers on stop — incomplete tiers block completion.",
-		checklistPath, kratosBinPath(),
+		checklistPath, kratosBinPath(), checklistPath,
 	)
 
 	return outputSubagentStartContext(additionalContext)
@@ -1351,11 +1356,12 @@ func aresReportFailures(report string, input subagentStopInput) []string {
 		failures = append(failures, "implementation completion was not confirmed")
 	}
 
-	if f := aresLandedGateFailure(report, input.Cwd); f != "" {
+	repoDir := landedRepoDir(report, input.Cwd, landedMissionDir(input))
+	if f := aresLandedGateFailure(report, repoDir); f != "" {
 		failures = append(failures, f)
 	}
 
-	if f := aresCommentGateFailure(report, input.Cwd); f != "" {
+	if f := aresCommentGateFailure(report, repoDir); f != "" {
 		failures = append(failures, f)
 	}
 
@@ -1941,7 +1947,7 @@ func handleHermesStop(input subagentStopInput) error {
 		cwd, _ = os.Getwd()
 	}
 
-	checklistPath := findHermesChecklist(cwd)
+	checklistPath := findHermesChecklistFor(cwd, input.AgentID)
 	if checklistPath == "" {
 		debugLog("hermes-stop: checklist not found, failing open")
 		return outputSubagentOK()
@@ -2015,9 +2021,10 @@ func handleHermesStop(input subagentStopInput) error {
 		}
 
 		return outputSubagentBlock(fmt.Sprintf(
-			"Hermes tier checklist incomplete. The following tiers were not reviewed: %s. Review each missing tier (or verify its child report), then run `'%s' hermes-list check <tier>` via the Bash tool for each. (attempt %d/3)",
+			"Hermes tier checklist incomplete. The following tiers were not reviewed: %s. Review each missing tier (or verify its child report), then run `'%s' hermes-list check <tier> --file '%s'` via the Bash tool for each. (attempt %d/3)",
 			tierList,
 			kratosBinPath(),
+			checklistPath,
 			checklist.BlockCount,
 		))
 	}
@@ -2048,6 +2055,22 @@ func kratosBinPath() string {
 // recently its mtime happens to be — must never satisfy the review Hermes is
 // running right now just because it is the only (or newest) file on disk.
 func findHermesChecklist(cwd string) string {
+	return findHermesChecklistFor(cwd, "")
+}
+
+// hermesFallbackChecklistName is the checklist file name under .claude/tmp/
+// for one Hermes spawn. An agent id that is empty or not a plain token keeps
+// the shared legacy name.
+func hermesFallbackChecklistName(agentID string) string {
+	if agentID == "" || !gateAgentIDRE.MatchString(agentID) {
+		return "hermes-checklist.json"
+	}
+	return "hermes-checklist-" + agentID + ".json"
+}
+
+// findHermesChecklistFor is findHermesChecklist for a known agent id: in the
+// fallback directory the agent's own file wins over the shared legacy one.
+func findHermesChecklistFor(cwd, agentID string) string {
 	if dir, err := findActiveFeatureDir(cwd); err != nil {
 		debugLog("findHermesChecklist: findActiveFeatureDir error: %v", err)
 	} else if dir != "" {
@@ -2060,6 +2083,11 @@ func findHermesChecklist(cwd string) string {
 
 	// Fall back to .claude/tmp/ — same fallback handleHermesStart uses when
 	// no feature has an active 9-review stage.
+	if own := filepath.Join(tmpRoot(cwd), hermesFallbackChecklistName(agentID)); agentID != "" {
+		if _, err := os.Stat(own); err == nil {
+			return own
+		}
+	}
 	fallback := filepath.Join(tmpRoot(cwd), "hermes-checklist.json")
 	if _, err := os.Stat(fallback); err == nil {
 		return fallback

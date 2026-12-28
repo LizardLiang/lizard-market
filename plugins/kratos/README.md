@@ -307,7 +307,7 @@ Kratos ships with a tiered review standard that Hermes enforces on every review:
 | 7 | **Performant** | N+1, blocking ops, waste |
 | 8 | **Maintainable** | Code quality, efficiency |
 
-Rules live in `rules/` (global baseline) and `.claude/.Arena/review-rules/` (project-specific, higher priority). Two language-specific rule files ship today: `rules/react.md` and `rules/sql.md`. Hermes loads any other `rules/<language>.md` automatically when the file is present and the reviewed file types match.
+Rules live in `rules/` (global baseline) and `.claude/.Arena/review-rules/` (project-specific, higher priority). Three language-specific rule files ship today: `rules/react.md`, `rules/sql.md` and `rules/python.md`. Hermes loads any other `rules/<language>.md` automatically when the file is present and the reviewed file types match.
 
 Hermes tracks tier completion via `hermes-checklist.json` (created by the SubagentStart hook). The `hermes-list` CLI commands let Hermes update this checklist without direct file edits.
 

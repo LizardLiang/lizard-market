@@ -871,11 +871,11 @@ sqlcmd -S "$SRV" -d "$DB" -U "$UID_" -P "$PW" -C -l 30 -W -i "$TMPDIR/verify.sql
 		},
 		{
 			// A spawned Ares runs through the same guard, before the
-			// spawned-subagent branch — this is the whole reason step 0 sits
-			// ahead of it in editGateDecision.
-			name:    "incident command asks even from a spawned ares",
+			// spawned-subagent branch. Nobody answers a background agent's
+			// prompt, so the guard denies there instead of asking.
+			name:    "incident command is denied from a spawned ares",
 			payload: payloadJSON(map[string]any{"agent_type": "kratos:ares", "tool_name": "Bash", "tool_input": map[string]any{"command": `grep -o 'Password=[^;]*' Web.config | cut -d= -f2`}}),
-			want:    "ask",
+			want:    "deny",
 		},
 		{
 			name:    "mysql lowercase -p attached asks",
@@ -1086,12 +1086,12 @@ sqlcmd -S "$SRV" -d "$DB" -U "$UID_" -P "$PW" -C -l 30 -W -i "$TMPDIR/verify.sql
 		},
 		{
 			// The credential guard's own "spawned agents are never
-			// budget-gated" invariant: the ask verdict carries no ledger
+			// budget-gated" invariant: the guard's verdict carries no ledger
 			// write, and the ledger passed in must come back unwritten.
 			name:    "incident command from a spawned ares still writes nothing",
 			payload: payloadJSON(map[string]any{"agent_type": "kratos:ares", "session_id": "sess-1", "cwd": "C:/repo", "tool_name": "Bash", "tool_input": map[string]any{"command": `grep -o 'Password=[^;]*' Web.config | cut -d= -f2`}}),
 			ledger:  irisLedger("C:/repo/src/a.ts"),
-			want:    "ask",
+			want:    "deny",
 		},
 		{
 			name:      "dispatch of the armed odysseus clears his own claim",

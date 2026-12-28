@@ -142,14 +142,14 @@ A `hermes-checklist.json` file is created automatically by a SubagentStart hook 
 
 A SubagentStop hook reads this file when you finish. It allows your turn to end while a launched review child (Step 3b) is still outstanding — that is the async wait the fan-out depends on — and blocks only once every child has finished and a tier is still `false`.
 
-A child's async report (Step 3b) resumes you and fires this same SubagentStart hook again, with your own unchanged agent id. The hook keeps your tier marks and block count across that resume. It only starts the checklist over for a genuinely new Hermes spawn.
+A child's async report (Step 3b) resumes you with the same agent id; the hook keeps your tier marks and block count across that resume.
 
 **You (the parent) own the checklist — children never touch it.** After each child returns, verify its report actually covers every tier in its assignment (findings or an explicit "T<N>: no findings" line per tier), then mark those tiers yourself:
 ```
-<kratos-bin> hermes-list check T<N>
+<kratos-bin> hermes-list check T<N> --file '<TIER CHECKLIST FILE path>'
 ```
 
-A child report missing a tier means that tier was not reviewed — re-spawn that child for the missing tier(s) before marking. Do not edit the JSON file directly. To inspect current state: `<kratos-bin> hermes-list show`.
+A child report missing a tier means that tier was not reviewed — re-spawn that child for the missing tier(s) before marking. Do not edit the JSON file directly. `--file` is the TIER CHECKLIST FILE path the hook printed; keep it on every call, or the command searches from the current directory. Inspect: `hermes-list show --file <path>`.
 
 ### 3b: Spawn Three Review Children
 
@@ -270,7 +270,7 @@ A child's report arrives later, in your own transcript. It resumes you automatic
 
 A T1/T2 child on a large diff can take 25 minutes. Do not hand back while a child is outstanding. The hand-back gate releases you after 30 minutes with no progress and names the missing children. Hand back once. Name those children. Mark their tiers "parent-only, not child-verified". Mark a tier only after you verify its child report or review it yourself.
 
-**Mark the checklist.** For each child report, confirm every assigned tier has its `T<N>: …` line, then mark those tiers yourself (`<kratos-bin> hermes-list check T1` … `T8`). Missing tier line → re-spawn that child for just the missing tier(s) before marking.
+**Mark the checklist.** For each child report, confirm every assigned tier has its `T<N>: …` line, then mark those tiers yourself (`<kratos-bin> hermes-list check T1 --file <path>` … `T8`). Missing tier line → re-spawn that child for just the missing tier(s) before marking.
 
 ### Run tests (pipeline mode)
 
@@ -411,7 +411,7 @@ Mention proposals in the summary.
 - Zero remaining `[BLOCKER]` findings (fixed OR explicitly skipped with written justification)
 - Zero remaining `[WARNING]` findings — every WARNING must be fixed or overridden with a documented rationale. "Acknowledged" is not acceptable; acknowledgement without action means the problem remains.
 
-**Changes Required** if any `[BLOCKER]` or unresolved `[WARNING]` remains.
+**Changes Required** if any `[BLOCKER]` or unresolved `[WARNING]` remains. A mission line `SHIP BAR: blockers` (a re-review after a fix round) changes this: an unresolved `[WARNING]` goes under `## Follow-ups` and does not set the verdict.
 
 The verdict and the fixed/skipped accounting count in-range findings only. A missing or unverified `In range` line counts as yes. A CONFIRMED finding with `In range: no` goes under `## Pre-existing (outside the range)` with file:line and severity, and does not set the verdict.
 
