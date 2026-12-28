@@ -135,6 +135,11 @@ var gateGitSafeVars = map[string]bool{"GIT_TERMINAL_PROMPT": true, "GIT_OPTIONAL
 // program or script a later command runs.
 func gateHijackVar(name string) bool {
 	n := strings.ToUpper(strings.TrimSpace(name))
+	// `NAME+=value` appends and `NAME[0]=value` sets an element: both assign NAME.
+	n = strings.TrimSuffix(n, "+")
+	if i := strings.IndexByte(n, '['); i > 0 {
+		n = n[:i]
+	}
 	if gateHijackVars[n] || n == "SSH_ASKPASS" {
 		return true
 	}
@@ -247,6 +252,9 @@ var (
 		"update-ref": true, "gc": true, "prune": true, "repack": true, "maintenance": true, "bisect": true,
 		"format-patch": true, "sparse-checkout": true, "fetch": true, "update-index": true,
 		"filter-branch": true, "checkout-index": true, "hash-object": true, "symbolic-ref": true,
+		// The plumbing behind fetch and push, and the transport that runs the
+		// command it is given.
+		"fetch-pack": true, "send-pack": true, "remote-ext": true,
 	}
 	gateGitBranchWriteFlags = map[string]bool{
 		"-d": true, "-D": true, "-m": true, "-M": true, "-c": true, "-C": true, "-f": true,
@@ -255,7 +263,7 @@ var (
 	}
 	gateGitSubSubWrites = map[string]map[string]bool{
 		"worktree":  {"add": true, "remove": true, "move": true, "prune": true, "lock": true, "unlock": true, "repair": true},
-		"remote":    {"add": true, "remove": true, "rm": true, "rename": true, "set-url": true, "prune": true, "set-head": true},
+		"remote":    {"add": true, "remove": true, "rm": true, "rename": true, "set-url": true, "prune": true, "set-head": true, "update": true},
 		"submodule": {"update": true, "add": true, "init": true, "deinit": true, "sync": true, "foreach": true},
 		"notes":     {"add": true, "append": true, "edit": true, "remove": true, "copy": true},
 		"reflog":    {"expire": true, "delete": true},
@@ -294,6 +302,9 @@ func odysseusShellWriteKind(command, root string) shellWriteKind {
 	if gitCommandHasBrace(maskQuotedNested(c)) {
 		return shellWriteFound
 	}
+	if gitFetchSpelled(command) && !gitFetchCommandPlain(command) {
+		return shellWriteFound
+	}
 	segs, flatRaw, flatMasked := flattenShellSegments(c)
 	if countAssignmentSegments(segs) > gateMaxAssignments {
 		return shellWriteFound
@@ -302,8 +313,14 @@ func odysseusShellWriteKind(command, root string) shellWriteKind {
 	segs = substituteAssignments(flatRaw, segs)
 	kind := shellNoWrite
 	afterControl := false
-	env := shellEnv{root: root}
+	env := shellEnv{root: root, command: command}
+	orig := maskQuotedNested(c)
 	for _, seg := range segs {
+		// The literal-text brace check above misses a git head that is quoted
+		// or comes from a variable; here the head is resolved.
+		if gitSegmentCutAtBrace(seg, orig) {
+			kind = shellWriteFound
+		}
 		switch shellSegmentWrite(seg, 0, afterControl, env) {
 		case shellDocRedirect:
 			return shellDocRedirect
@@ -324,6 +341,8 @@ func odysseusShellWriteKind(command, root string) shellWriteKind {
 type shellEnv struct {
 	root     string
 	movedDir bool
+	// command is the whole call, which a fetch is judged against.
+	command string
 }
 
 // segmentChangesDir reports a directory verb anywhere in the segment's words.
@@ -799,6 +818,13 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool, env
 	case "kratos":
 		return !(gateKratosReadOnlySubcommandRE.MatchString(strings.Join(args, " ")) || gateKratosAsksHelp(args) || gateOpensPlanPage(body))
 	case "git":
+		// A fetch runs what the repository's config names (core.sshCommand, a
+		// remote helper), so it is allowed only in the directory the call
+		// started in: no earlier cd, and no global option (gitWrites).
+		// The command is checked here too: a variable can spell both words.
+		if gitSubcommand(args) == "fetch" && (env.movedDir || !gitFetchCommandPlain(env.command)) {
+			return true
+		}
 		return gitWrites(args, masked)
 	case "sed":
 		return !sedReadOnly(body, false)
@@ -982,6 +1008,27 @@ var (
 	gitBraceVarRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\}`)
 )
 
+// gitSegmentCutAtBrace reports a segment whose resolved head is git and which
+// flattening ended at an unquoted `{` of the original text: bash would expand
+// that brace into more git arguments. orig is the masked text the segment
+// offsets refer to, before braces became separators. A revision suffix
+// (`HEAD@{1}`) and the `{}` placeholder are not expansions.
+func gitSegmentCutAtBrace(seg shellSegment, orig string) bool {
+	if seg.end < 0 || seg.end >= len(orig) || orig[seg.end] != '{' {
+		return false
+	}
+	head := strings.ToLower(strings.Trim(gateSegmentHead(seg.raw), `"'\`))
+	head = strings.TrimSuffix(head[strings.LastIndexAny(head, `/\`)+1:], ".exe")
+	if head != "git" {
+		return false
+	}
+	after := orig[seg.end+1:]
+	if strings.HasPrefix(after, "}") {
+		return false
+	}
+	return !(strings.HasSuffix(seg.masked, "@") && gitBraceRevRE.MatchString(after))
+}
+
 // gitCommandHasBrace reports an unquoted `{` in a git command that is not a
 // revision suffix, a `${NAME}` reference or the `{}` placeholder of find and
 // xargs. It does not try to tell an expansion from a literal brace: bash's
@@ -1024,6 +1071,262 @@ func gitFetchIsPlain(rest []string) bool {
 	return true
 }
 
+// A fetch runs what the environment and the repository's config name, so the
+// gate does not look for the ways a command can change them. It asks two
+// questions: can any word of the command run a fetch (gitFetchSpelled, read
+// widely), and if so, is the whole command in a small grammar of a plain fetch
+// beside plain reads (gitFetchCommandPlain, read narrowly).
+
+var (
+	gateRedirectOperatorRE = regexp.MustCompile(`^\d?[<>]+&?$`)
+	// gatePrefixWordRE matches a word that may stand in front of a program:
+	// an assignment, a keyword or a wrapper that runs its arguments.
+	gatePrefixWordRE = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=.*|-.*|\d+[smhd]?|!|do|then|else|elif|if|while|until|time|rtk|proxy|sudo|winpty|env|builtin|command|nohup|exec|timeout|nice|ionice|setsid|watch|xargs|stdbuf)$`)
+	// gateBraceProgramRE matches a brace expansion, the only kind of brace word
+	// that bash turns into a program name and its arguments.
+	gateBraceProgramRE = regexp.MustCompile(`^g?\{.*(?:,|\.\.).*\}`)
+)
+
+// gateCommandWords splits command at unquoted blanks and command separators,
+// with each redirect operator as a word of its own. A nil word ends a simple
+// command; a comment is dropped.
+func gateCommandWords(command string) [][]string {
+	command = strings.ReplaceAll(command, "\\\n", "")
+	masked := maskQuotedNested(command)
+	var cmds [][]string
+	var words []string
+	start := -1
+	flush := func(end int) {
+		if start >= 0 {
+			words = append(words, command[start:end])
+			start = -1
+		}
+	}
+	for i := 0; i < len(masked); i++ {
+		switch c := masked[i]; c {
+		case ' ', '\t', '\r':
+			flush(i)
+		case '\n', ';', '&', '|':
+			flush(i)
+			cmds, words = append(cmds, words), nil
+		case '<', '>':
+			// `<(` and `>(` stay in one word with what follows.
+			if i+1 < len(masked) && masked[i+1] == '(' {
+				if start < 0 {
+					start = i
+				}
+				continue
+			}
+			flush(i)
+			words = append(words, string(c))
+		case '#':
+			if start >= 0 {
+				continue
+			}
+			for i+1 < len(masked) && masked[i+1] != '\n' {
+				i++
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	flush(len(masked))
+	return append(cmds, words)
+}
+
+// gateDequote drops the quote and escape characters that do not change which
+// program or subcommand a word names.
+func gateDequote(w string) string {
+	return strings.NewReplacer(`"`, "", `'`, "", "`", "").Replace(w)
+}
+
+// gateProgramNames returns what a word may run: its base name read with a
+// backslash as a path separator (Windows) and as an escape (bash).
+func gateProgramNames(w string) []string {
+	w = gateDequote(w)
+	if i := strings.LastIndex(w, "("); i >= 0 {
+		w = w[i+1:]
+	}
+	w = strings.TrimRight(w, ")")
+	var out []string
+	for _, p := range []string{w, strings.ReplaceAll(w, `\`, "")} {
+		p = strings.ToLower(p[strings.LastIndexAny(p, `/\`)+1:])
+		out = append(out, strings.TrimSuffix(p, ".exe"))
+	}
+	return out
+}
+
+// gitSubcommandWord returns the word after git's global options and redirects,
+// and whether there is one.
+func gitSubcommandWord(words []string) (string, bool) {
+	for i := 0; i < len(words); i++ {
+		w := gateDequote(words[i])
+		switch {
+		case gateRedirectOperatorRE.MatchString(w) || gateGitOptionWithValue[w] || w == "--config-env":
+			i++
+		case strings.HasPrefix(w, "-"):
+		default:
+			return words[i], true
+		}
+	}
+	return "", false
+}
+
+// gitFetchSpelled reports a command in which some word can run a fetch: a git
+// program followed by `fetch`, a git program in command position whose
+// subcommand the gate cannot read, or a program name that is built at run time
+// and followed by `fetch`.
+func gitFetchSpelled(command string) bool {
+	// A quote in a comment blanks the lines after it in the mask, and `<<` in a
+	// comment makes the heredoc stripper drop them, so a command with a `#` is
+	// read whole and every line is also read alone.
+	cmds := gateCommandWords(stripHeredocBodies(command))
+	if strings.Contains(command, "#") {
+		cmds = gateCommandWords(command)
+		for _, line := range strings.Split(strings.ReplaceAll(command, "\\\n", ""), "\n") {
+			cmds = append(cmds, gateCommandWords(line)...)
+		}
+	}
+	for _, words := range cmds {
+		atHead, fed := true, false
+		for i, w := range words {
+			head := atHead
+			atHead = atHead && (gatePrefixWordRE.MatchString(w) || gateRedirectOperatorRE.MatchString(w))
+			fed = fed || (head && w == "xargs")
+			// The whole word, not its base name: a `/` in a later part of an
+			// expansion must not hide the program that starts it.
+			if whole := strings.ToLower(gateDequote(w)); strings.HasPrefix(whole, "git$") || (head && gateBraceProgramRE.MatchString(whole) && strings.Contains(whole, "git") && strings.Contains(whole, "fetch")) {
+				return true
+			}
+			git, built := false, false
+			for _, name := range gateProgramNames(w) {
+				if name == "git-fetch" {
+					return true
+				}
+				git = git || name == "git"
+				built = built || (len(name) > 1 && name != "[[" && strings.ContainsAny(name+w, "$*?[{`"))
+			}
+			if !git && !built {
+				continue
+			}
+			sub, ok := gitSubcommandWord(words[i+1:])
+			if !ok {
+				if git && head && fed {
+					return true // xargs appends the subcommand
+				}
+				continue
+			}
+			sub = strings.TrimRight(sub, "`)\"'")
+			if strings.EqualFold(strings.ReplaceAll(gateDequote(sub), `\`, ""), "fetch") {
+				return true
+			}
+			if head && ((git && strings.ContainsAny(sub, "$`{*?[")) || (built && strings.HasPrefix(sub, "$'"))) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var (
+	// gateFetchNullRE matches the redirects that may stand in a fetch command.
+	gateFetchNullRE     = regexp.MustCompile(`(\s)(?:2>&1|[12]?>/dev/null)([\s;|&]|$)`)
+	gateRevisionBraceRE = regexp.MustCompile(`@\{[A-Za-z0-9-]*\}`)
+	gateFetchPrefixRE   = regexp.MustCompile(`^(?:GIT_TERMINAL_PROMPT|GIT_OPTIONAL_LOCKS)=[01]$`)
+	gateDurationRE      = regexp.MustCompile(`^\d+[smh]?$`)
+	// gateFetchReadHeads and gateFetchReadSubs are the programs and git
+	// subcommands that may stand beside a fetch.
+	gateFetchReadHeads = map[string]bool{"echo": true, "cat": true, "head": true, "tail": true, "grep": true, "wc": true, "ls": true, "pwd": true, "true": true, "cut": true, "select-object": true, "select-string": true, "write-host": true, "write-output": true}
+	gateFetchReadSubs  = map[string]bool{
+		"status": true, "log": true, "show": true, "diff": true, "rev-parse": true, "rev-list": true, "merge-base": true,
+		"describe": true, "shortlog": true, "blame": true, "ls-files": true, "ls-tree": true, "cat-file": true,
+		"for-each-ref": true, "name-rev": true, "branch": true, "tag": true, "stash": true, "remote": true,
+	}
+)
+
+// gitFetchCommandPlain reports a command made only of plain fetches and plain
+// reads, joined by `;`, `&&`, `||`, `|` or a newline. It holds no variable,
+// substitution, escape, group, comment, redirect (other than to the null device
+// or stderr to stdout), directory change or assignment (other than the two
+// GIT_ switches that run nothing).
+func gitFetchCommandPlain(command string) bool {
+	s := gateFetchNullRE.ReplaceAllString(gateFetchNullRE.ReplaceAllString(command, "$1$2"), "$1$2")
+	s = gateRevisionBraceRE.ReplaceAllString(s, "@")
+	if strings.ContainsAny(s, "`$\\") {
+		return false
+	}
+	masked := maskQuoted(s)
+	masked = strings.NewReplacer("&&", " ;", "||", " ;", "|", ";", "\n", ";", "\r", " ").Replace(masked)
+	if strings.ContainsAny(masked, "&()<>{}#") {
+		return false
+	}
+	start := 0
+	for i := 0; i <= len(masked); i++ {
+		if i < len(masked) && masked[i] != ';' {
+			continue
+		}
+		// The replacements above keep every offset.
+		if !gitFetchSegmentPlain(strings.Trim(s[start:i], " \t\r\n&|;"), masked[start:i]) {
+			return false
+		}
+		start = i + 1
+	}
+	return true
+}
+
+func gitFetchSegmentPlain(raw, masked string) bool {
+	f := strings.Fields(raw)
+	for len(f) > 0 && gateFetchPrefixRE.MatchString(f[0]) {
+		f = f[1:]
+	}
+	if len(f) > 0 && f[0] == "rtk" {
+		f = f[1:]
+		if len(f) > 0 && f[0] == "proxy" {
+			f = f[1:]
+		}
+	}
+	if len(f) > 1 && f[0] == "timeout" && gateDurationRE.MatchString(f[1]) {
+		f = f[2:]
+	}
+	switch {
+	case len(f) == 0:
+		return raw == ""
+	case gateFetchReadHeads[strings.ToLower(f[0])]:
+		return true
+	case f[0] != "git":
+		return false
+	}
+	f = f[1:]
+	if len(f) > 0 && f[0] == "--no-pager" {
+		f = f[1:]
+	}
+	if len(f) == 0 {
+		return false
+	}
+	if f[0] == "fetch" {
+		return gitFetchIsPlain(f[1:])
+	}
+	return gateFetchReadSubs[f[0]] && !gitWrites(f, masked)
+}
+
+// gitSubcommand returns the lower-case subcommand after git's global options,
+// or "" when there is none.
+func gitSubcommand(args []string) string {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if gateGitOptionWithValue[args[i]] {
+			i++
+		}
+		i++
+	}
+	if i >= len(args) {
+		return ""
+	}
+	return strings.ToLower(args[i])
+}
+
 func gitWrites(args []string, masked string) bool {
 	i := 0
 	for i < len(args) && strings.HasPrefix(args[i], "-") {
@@ -1044,8 +1347,10 @@ func gitWrites(args []string, masked string) bool {
 	sub := strings.ToLower(args[i])
 	rest := args[i+1:]
 	switch {
-	case sub == "fetch" && gitFetchIsPlain(rest):
-		return false
+	case sub == "fetch":
+		// i > 0 means a global option stands before it (-C, --git-dir,
+		// --work-tree, …): that can point git at another repository.
+		return i > 0 || !gitFetchIsPlain(rest)
 	case gateGitWriteSubs[sub]:
 		return true
 	case sub == "stash":

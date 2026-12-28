@@ -132,8 +132,18 @@ func TestCredentialGuardSpawnedAgentWeek1221(t *testing.T) {
 // state. A plain fetch only moves remote-tracking refs; every other form stays
 // denied.
 func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
-	allow := []string{"git fetch", "git fetch origin", "git fetch -q origin master", "git fetch --all --tags", "git -C /tmp fetch origin",
+	allow := []string{"git fetch", "git fetch origin", "git fetch -q origin master", "git fetch --all --tags",
 		"GIT_TERMINAL_PROMPT=0 git fetch origin", "git log -1 HEAD@{1}", "git show stash@{0}", "git diff HEAD@{1}..HEAD@{0}", "git log -1 @{upstream}", "git log -1 @{-1}",
+		"git status", "git -C /tmp status", "GIT_TERMINAL_PROMPT=0 git fetch origin",
+		// Reads that may stand beside a fetch.
+		"git fetch origin 2>&1 | tail -3", "git fetch -q && git log --oneline HEAD..@{u}", "git fetch; git status -sb",
+		"git fetch origin && git log -3 --format='%h %s' origin/master", "git fetch 2>/dev/null || echo offline",
+		"rtk git fetch origin", "timeout 30 git fetch origin",
+		"git fetch\ngit status", "git fetch; git log -3 | Select-Object -First 2", `git log --format="%h | %s" && git fetch`,
+		// No fetch: the fetch rules leave these alone.
+		`git -C "$(pwd)" status`, "git -C $(pwd) log -1", "git log $(git rev-parse HEAD) -1", "echo `git status`",
+		`cd /tmp && grep -rn "git fetch" .`, "cd /tmp && grep git *.go", "git log --grep fetch", "git status # then git fetch",
+		"git remote -v", "git remote show origin",
 	}
 	for _, cmd := range allow {
 		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
@@ -156,6 +166,36 @@ func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
 		"export -n GIT_SSH=./evil; git fetch", "declare -x GIT_SSH=./evil; git fetch", "typeset -x GIT_SSH=./evil; git fetch", "readonly GIT_SSH=./evil; git fetch",
 		"HOME=/tmp/evil git fetch", "XDG_CONFIG_HOME=/tmp/evil git fetch", "export HOME=/tmp/evil; git fetch",
 		"git fetch origin {master:master,dev:dev}", "git fetch {--upload-pack=./evil,origin}", "git fetch origin {--prune,-q}",
+		// Security review of v2.135.2.
+		`"git" fetch origin {a:a,b:b}`, `'git' fetch origin {--upload-pack=./evil,-q}`, `G=git; $G fetch origin {a:a,b:b}`,
+		"GIT_SSH+=evil git fetch", "export LD_PRELOAD+=/tmp/evil.so; git fetch", "GIT_SSH[0]=evil git fetch",
+		"git -C /tmp fetch origin", "git -C /tmp/evil fetch", "git --git-dir=/tmp/evil/.git fetch", "git --git-dir /tmp/evil/.git fetch",
+		"git --work-tree=/tmp/evil fetch", "cd /tmp/evil && git fetch", "pushd /tmp/evil; git fetch",
+		"builtin export GIT_SSH=./evil; git fetch", "builtin declare -x GIT_SSH=./evil; git fetch",
+		// Other spellings of the program or the subcommand.
+		`\git fetch origin {a:a,b:b}`, `/usr/bin/git fetch origin {a:a,b:b}`, `git.exe fetch origin {a:a,b:b}`, `g"i"t fetch origin {a:a,b:b}`,
+		`command git fetch origin {a:a,b:b}`, "git fetch origin master{,:master}", `nohup git fetch origin {a:a,b:b}`,
+		`exec git fetch origin {a:a,b:b}`, `timeout 5 git fetch origin {a:a,b:b}`,
+		"stdbuf -o0 git fetch --upload-pack=./evil .", "flock /tmp/l git fetch ../other", "git </dev/null fetch --upload-pack=./evil .",
+		"$(which git) fetch --upload-pack=./evil .", "`echo git` fetch ../other", "git $(echo fetch) --upload-pack=./evil .",
+		"git `echo fetch` ../other", "git fe$(echo tch) ../other", "git ${X:-fetch} ../other", "git $SUB --upload-pack=./evil .",
+		"git${IFS}fetch${IFS}--upload-pack=./evil", "{git,fetch,--upload-pack=./evil,.}", "gi{t,} fetch ../other",
+		"git {fetch,--upload-pack=./evil}", "/usr/bin/gi? fetch ../other", `$'\x67it' fetch ../other`, "g`it fetch ../other",
+		"echo fetch --upload-pack=./evil . | xargs git", "echo ../other | xargs git fetch",
+		"/usr/lib/git-core/git-fetch --upload-pack=./evil .", "git fetch-pack --upload-pack=./evil /tmp/x", "git send-pack /tmp/x master",
+		"git remote-ext ./evil x", "git remote update", "git -C /tmp/evil remote update",
+		// A comment must not hide the fetch from the mask or the heredoc stripper.
+		"ls # it's\ngit fetch --upload-pack=./evil .\n# it's", "ls # <<'EOF'\ngit fetch ../other\nEOF", "cat <<'EOF'\n'\nEOF\ngit fetch ../other",
+		// Something in the command changes what a fetch runs.
+		"nohup env GIT_SSH=./evil git fetch", "timeout 5 env GIT_SSH=./evil git fetch", `eval "GIT_SSH=./evil git fetch"`,
+		`bash -c "GIT_SSH=./evil git fetch"`, "alias git='git -c core.sshCommand=./evil'; git fetch", "git() { ./evil; }; git fetch",
+		"git() { echo; }; git fetch", "source ./x.sh; git fetch", "GIT_SSH=./evil; git fetch", "set -a; GIT_SSH=./evil; git fetch",
+		"read GIT_SSH <<< ./evil; git fetch", "printf -v GIT_SSH ./evil; git fetch", "hash -p ./evil git; git fetch",
+		"for GIT_SSH in ./evil; do git fetch; done", ": ${GIT_SSH:=./evil}; git fetch", "read GIT_SSH; git fetch",
+		"set -a; G=git; H=fetch; $G $H",
+		// Arguments that are not a remote or branch name.
+		"git fetch $REMOTE", `git fetch origin "+a:b"`, `git fetch origin a":"b`, "git fetch -u./evil", "git fetch ../other",
+		"git fetch /tmp/evil", "git fetch file:///tmp/evil", "git fetch https://evil/x.git", "git fetch evil:x", "git fetch --multiple a b:c",
 	}
 	for _, cmd := range deny {
 		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "deny" {

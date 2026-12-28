@@ -314,7 +314,7 @@ var credentialLeadingEnvVarRE = regexp.MustCompile(`(?i)^(?:PGPASSWORD|SQLCMDPAS
 // subcommand only turns rtk's own output filtering off), a timing prefix,
 // `sudo`, Git Bash's `winpty` TTY wrapper, and `env` (its own VAR=value
 // arguments are peeled off one at a time by gateLeadingAssignmentRE below).
-var gateWrapperHeadRE = regexp.MustCompile(`(?i)^\s*(?:rtk(?:\s+proxy)?|time|sudo|winpty|env)\b\s*`)
+var gateWrapperHeadRE = regexp.MustCompile(`(?i)^\s*(?:rtk(?:\s+proxy)?|time|sudo|winpty|env|builtin)\b\s*`)
 
 // gateCommandWrapperRE matches the `command` builtin, except `command -v`:
 // that form only checks whether a program exists and never runs it, so it is
@@ -326,7 +326,7 @@ var gateCommandWrapperRE = regexp.MustCompile(`(?i)^\s*command\s+(?:-v\b)?`)
 // token — env's own arguments, or a bare assignment before the real command
 // (`PGPASSWORD=hunter2 psql …`) — so the head resolved below is the program
 // actually running, not the variable being set.
-var gateLeadingAssignmentRE = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*=\S*\s*`)
+var gateLeadingAssignmentRE = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]\s]*\])?\+?=\S*\s*`)
 
 // gateStripCommandWrappers strips only transparent wrapper tokens — rtk (and
 // rtk proxy), a timing prefix, sudo, winpty, env, and command (unless
