@@ -833,7 +833,7 @@ func odysseusGate(input preToolUseInput, ledger map[string]any) editGateResult {
 			debugLog("edit-gate: %s payload carries no file path", input.ToolName)
 			return editGateResult{}
 		}
-		if isPlanningArtifactPath(p, cwd) || isClaudeMemoryPath(p) {
+		if isPlanningArtifactPath(p, cwd) || isClaudeMemoryPath(p) || isHarnessPlanPath(p) {
 			return editGateResult{}
 		}
 		// From a linked worktree the plan, its page, the flow shard and the
@@ -1016,6 +1016,17 @@ var gateClaudeMemoryRE = regexp.MustCompile(`(^|/)\.claude/projects/[^/]+/memory
 
 func isClaudeMemoryPath(filePath string) bool {
 	return gateClaudeMemoryRE.MatchString(gateSlashPath(filePath))
+}
+
+// isHarnessPlanPath allows the plan file Claude Code keeps for its own plan
+// mode: one `.md` file directly in `~/.claude/plans/`.
+func isHarnessPlanPath(filePath string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	n := gateCleanPath(filePath)
+	return strings.HasSuffix(n, ".md") && path.Dir(n) == gateCleanPath(home+"/.claude/plans")
 }
 
 // isFlowShardPath allows .claude/.Arena/flows/<subsystem>.md only. The Flow
