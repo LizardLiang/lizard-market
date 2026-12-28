@@ -133,7 +133,7 @@ func TestCredentialGuardSpawnedAgentWeek1221(t *testing.T) {
 // denied.
 func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
 	allow := []string{"git fetch", "git fetch origin", "git fetch -q origin master", "git fetch --all --tags", "git -C /tmp fetch origin",
-		"GIT_TERMINAL_PROMPT=0 git fetch origin", "git log -1 HEAD@{1}", "git show stash@{0}", "git diff HEAD@{1}..HEAD@{0}",
+		"GIT_TERMINAL_PROMPT=0 git fetch origin", "git log -1 HEAD@{1}", "git show stash@{0}", "git diff HEAD@{1}..HEAD@{0}", "git log -1 @{upstream}", "git log -1 @{-1}",
 	}
 	for _, cmd := range allow {
 		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
@@ -149,6 +149,12 @@ func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
 		"git fetch origin refs/heads/{1..3}",
 		"GIT_SSH=./evil git fetch", "GIT_PROXY_COMMAND=./evil git fetch", "GIT_EXEC_PATH=/tmp/x git fetch", "GIT_ASKPASS=./evil git fetch",
 		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.sshCommand GIT_CONFIG_VALUE_0=./evil git fetch", "SSH_ASKPASS=./evil git fetch",
+		// Security review of v2.135.1.
+		`git fetch origin {a:a\ ,b:b}`, `git fetch origin {--upload-pack=./evil\ ,-q}`, "git fetch origin \\\n{a:a,b:b}",
+		"GIT_DIR=/tmp/evil/.git git fetch", "GIT_WORK_TREE=/tmp/evil git fetch",
+		"env GIT_SSH=./evil git fetch", "command env GIT_SSH=./evil git fetch", "GIT_TERMINAL_PROMPT=0 env GIT_SSH=./evil git fetch",
+		"export -n GIT_SSH=./evil; git fetch", "declare -x GIT_SSH=./evil; git fetch", "typeset -x GIT_SSH=./evil; git fetch", "readonly GIT_SSH=./evil; git fetch",
+		"HOME=/tmp/evil git fetch", "XDG_CONFIG_HOME=/tmp/evil git fetch", "export HOME=/tmp/evil; git fetch",
 		"git fetch origin {master:master,dev:dev}", "git fetch {--upload-pack=./evil,origin}", "git fetch origin {--prune,-q}",
 	}
 	for _, cmd := range deny {

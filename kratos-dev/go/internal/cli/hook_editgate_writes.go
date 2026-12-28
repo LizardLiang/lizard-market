@@ -64,6 +64,8 @@ var (
 		"PATH": true, "PATHEXT": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "IFS": true, "BASH_ENV": true,
 		"ENV": true, "NODE_OPTIONS": true, "GIT_SSH_COMMAND": true, "GIT_EXTERNAL_DIFF": true, "GIT_PAGER": true,
 		"PAGER": true, "PSMODULEPATH": true,
+		// git, ssh and most tools read their user config from these.
+		"HOME": true, "XDG_CONFIG_HOME": true, "USERPROFILE": true, "HOMEDRIVE": true, "HOMEPATH": true,
 	}
 	// gateVarGuardedHeads take flags that write or run code, so an unresolved
 	// variable among their arguments may be one.
@@ -87,7 +89,9 @@ func hasVarFlagOrOperand(args []string) bool {
 
 // leadingAssignmentHijacks reports `PATH=x cmd` or a bare `PATH=x`.
 func leadingAssignmentHijacks(body string) bool {
-	rest := body
+	// A wrapper (`env`, `command`, `sudo`, …) in front of an assignment, or
+	// between two of them, hides nothing from bash: strip it at every step.
+	rest := gateStripCommandWrappers(body)
 	for {
 		m := gateLeadingAssignmentRE.FindString(rest)
 		if m == "" {
@@ -96,16 +100,36 @@ func leadingAssignmentHijacks(body string) bool {
 		if name, _, ok := strings.Cut(strings.TrimSpace(m), "="); ok && gateHijackVar(name) {
 			return true
 		}
-		rest = rest[len(m):]
+		rest = gateStripCommandWrappers(rest[len(m):])
 	}
 }
 
-// gateGitSafeVars are the GIT_ variables that run no program and name no
-// config: every other GIT_ name counts as a hijack (GIT_SSH, GIT_PROXY_COMMAND,
-// GIT_EXEC_PATH, GIT_ASKPASS, the GIT_CONFIG_COUNT/KEY/VALUE triple, …).
-var gateGitSafeVars = map[string]bool{
-	"GIT_TERMINAL_PROMPT": true, "GIT_OPTIONAL_LOCKS": true, "GIT_DIR": true, "GIT_WORK_TREE": true,
+// gateDeclareHeads are the builtins that assign the variables they are given.
+var gateDeclareHeads = map[string]bool{
+	"export": true, "set": true, "declare": true, "typeset": true, "readonly": true, "local": true, "setenv": true,
 }
+
+// declareArgsHijack checks every NAME=value argument of an assigning builtin,
+// whatever flags stand between them (`declare -x GIT_SSH=…`, `export -n …`).
+// csh `setenv NAME value` names the variable in a word of its own.
+func declareArgsHijack(head string, args []string) bool {
+	for i, a := range args {
+		if strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+") {
+			continue
+		}
+		name, _, ok := strings.Cut(a, "=")
+		if (ok || (head == "setenv" && i == 0)) && gateHijackVar(strings.Trim(name, `"'`)) {
+			return true
+		}
+	}
+	return false
+}
+
+// gateGitSafeVars are the GIT_ variables that run no program and name no
+// config or repository: every other GIT_ name counts as a hijack (GIT_SSH,
+// GIT_PROXY_COMMAND, GIT_EXEC_PATH, GIT_ASKPASS, GIT_DIR, the
+// GIT_CONFIG_COUNT/KEY/VALUE triple, …).
+var gateGitSafeVars = map[string]bool{"GIT_TERMINAL_PROMPT": true, "GIT_OPTIONAL_LOCKS": true}
 
 // gateHijackVar reports whether assigning the named variable changes which
 // program or script a later command runs.
@@ -267,7 +291,7 @@ func odysseusShellWriteKind(command, root string) shellWriteKind {
 	// reach gitWrites as `git fetch origin`; bash expands the braces into
 	// refspecs or flags. The subcommand word is not looked for: it can be
 	// quoted or come from a variable (2026-12-28 reviews).
-	if gitBraceExpansionRE.MatchString(maskQuotedNested(c)) {
+	if gitCommandHasBrace(maskQuotedNested(c)) {
 		return shellWriteFound
 	}
 	segs, flatRaw, flatMasked := flattenShellSegments(c)
@@ -753,7 +777,7 @@ func segmentCommandWrites(body, masked string, depth int, afterControl bool, env
 	if gateVarGuardedHeads[head] && hasVarFlagOrOperand(strings.Fields(strings.ReplaceAll(masked, `"`, ""))) {
 		return !(head == "sed" && sedVarOperandOK(tokens, body))
 	}
-	if (head == "export" || head == "set" || head == "declare" || head == "setenv") && leadingAssignmentHijacks(strings.Join(args, " ")) {
+	if gateDeclareHeads[head] && declareArgsHijack(head, args) {
 		return true
 	}
 	if head == "mkdir" {
@@ -948,10 +972,38 @@ func opensPlanPageWithBrowser(args []string) bool {
 // that writes a local branch and no `ext::` transport) and no leading dash.
 var gitFetchPlainArgRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 
-// gitBraceExpansionRE matches an unquoted brace expansion (`{a,b}` or
-// `{1..3}`) after a git head in the same simple command. A revision such as
-// `stash@{0}` or `HEAD@{1}` has neither a comma nor `..` inside the braces.
-var gitBraceExpansionRE = regexp.MustCompile(`\bgit\b[^;&|\r\n]*\{[^}\s]*(?:,|\.\.)`)
+// gitCommandRE matches a git head and the rest of its simple command.
+var gitCommandRE = regexp.MustCompile(`\bgit\b[^;&|\r\n]*`)
+
+// gitBraceRevRE and gitBraceVarRE match what may follow an allowed brace: a
+// revision suffix (`@{0}`, `@{upstream}`, `@{-1}`) and a variable name.
+var (
+	gitBraceRevRE = regexp.MustCompile(`^[A-Za-z0-9-]*\}`)
+	gitBraceVarRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\}`)
+)
+
+// gitCommandHasBrace reports an unquoted `{` in a git command that is not a
+// revision suffix, a `${NAME}` reference or the `{}` placeholder of find and
+// xargs. It does not try to tell an expansion from a literal brace: bash's
+// rules (escapes, nesting, quotes inside) are not mirrored here.
+func gitCommandHasBrace(masked string) bool {
+	for _, cmd := range gitCommandRE.FindAllString(masked, -1) {
+		for i := 0; i < len(cmd); i++ {
+			if cmd[i] != '{' {
+				continue
+			}
+			after := cmd[i+1:]
+			switch {
+			case strings.HasPrefix(after, "}"):
+			case i > 0 && cmd[i-1] == '@' && gitBraceRevRE.MatchString(after):
+			case i > 0 && cmd[i-1] == '$' && gitBraceVarRE.MatchString(after):
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // gitFetchIsPlain reports whether a `git fetch` only updates remote-tracking
 // refs: the planner reads the latest remote state before it plans (3 denials
