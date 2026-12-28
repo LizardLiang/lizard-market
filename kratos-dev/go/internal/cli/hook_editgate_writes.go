@@ -40,7 +40,7 @@ var (
 	gateDocTargetRE = regexp.MustCompile(`(?i)(?:tactical-plans/|\.Arena/flows/|/spec-delta/|^spec-delta/)`)
 	// gateLeadingKeywordRE strips shell and PowerShell syntax that sits in front
 	// of the command a segment runs.
-	gateLeadingKeywordRE = regexp.MustCompile(`^(?:\(|!|(?:do|then|else|elif|if|while|until|time)\b|\$[A-Za-z_]\w*\s*[+-]?=\s*)\s*`)
+	gateLeadingKeywordRE = regexp.MustCompile(`^(?:\(|!|(?:for|select)\s+[A-Za-z_]\w*\s+do\b|(?:do|then|else|elif|if|while|until|time)\b|\$[A-Za-z_]\w*\s*[+-]?=\s*)\s*`)
 )
 
 var (
@@ -1278,19 +1278,19 @@ func gitWrites(args []string) bool {
 		}
 		return !listing && len(operands(named)) > 0
 	case sub == "config":
-		for _, r := range rest {
-			switch r {
-			case "--unset", "--unset-all", "--add", "--replace-all", "--edit", "-e", "--rename-section", "--remove-section":
-				return true
-			}
+		if slices.ContainsFunc(rest, gitConfigWriteFlag) {
+			return true
 		}
-		return len(operands(rest)) >= 2
+		ops := operands(rest)
+		// git 2.46 names the actions as words: `git config edit`.
+		return len(ops) >= 2 || (len(ops) == 1 && (ops[0] == "edit" || ops[0] == "set" || ops[0] == "unset"))
 	case sub == "grep":
-		return gitHasArg(beforeDoubleDash(rest), gateGitGrepPagerRE)
+		return slices.ContainsFunc(beforeDoubleDash(rest), gitGrepOpensPager)
 	case sub == "difftool":
 		return gitHasArg(beforeDoubleDash(rest), gateGitExtcmdRE) || gitWritesOutput(rest)
 	case sub == "archive":
-		return gitHasArg(rest, gateGitArchiveRemoteRE) || gitWritesOutput(rest)
+		// -o writes a file, --remote and --exec run a transport.
+		return gitHasArg(rest, gateGitArchiveWriteRE)
 	case sub == "ls-remote":
 		return gitHasArg(rest, gateGitUploadPackRE)
 	}
@@ -1316,6 +1316,40 @@ func beforeDoubleDash(args []string) []string {
 		return args[:i]
 	}
 	return args
+}
+
+// gitConfigWriteFlag reports a `git config` flag that changes the file, a long
+// one also cut short.
+func gitConfigWriteFlag(flag string) bool {
+	name, _, _ := strings.Cut(flag, "=")
+	if name == "-e" {
+		return true
+	}
+	return len(name) >= 3 && strings.HasPrefix(name, "--") && slices.ContainsFunc([]string{"--unset", "--unset-all", "--add", "--replace-all", "--edit", "--rename-section", "--remove-section"}, func(full string) bool {
+		return strings.HasPrefix(full, name)
+	})
+}
+
+// gitGrepOpensPager reports `git grep -O[<pager>]`, also inside a cluster, and
+// `--open-files-in-pager` cut short: it runs the named program. A cluster ends
+// at a flag that takes a value.
+func gitGrepOpensPager(a string) bool {
+	if strings.HasPrefix(a, "--") {
+		name, _, _ := strings.Cut(a, "=")
+		return len(name) >= 4 && strings.Index("--open-files-in-pager", name) == 0
+	}
+	if !strings.HasPrefix(a, "-") {
+		return false
+	}
+	for _, c := range a[1:] {
+		switch {
+		case c == 'O':
+			return true
+		case strings.ContainsRune("efABCm", c):
+			return false
+		}
+	}
+	return false
 }
 
 // gitWritesOutput reports `--output=<file>`, `-o <file>` or `-o=<file>`.

@@ -43,8 +43,10 @@ type gateLex struct {
 	// nested: the command holds a group, a substitution, arithmetic or a
 	// here-document. overflow: it is too deep to read.
 	nested, overflow bool
-	depth, heredocs  int
-	pending          []gateHeredocOpen
+	// unreadable: an escape the gate cannot decode.
+	unreadable      bool
+	depth, heredocs int
+	pending         []gateHeredocOpen
 }
 
 type gateHeredocOpen struct {
@@ -508,17 +510,28 @@ var gateANSIEscapes = map[byte]byte{'n': '\n', 't': '\t', 'r': '\r', 'a': 7, 'b'
 
 var gateANSINumberRE = regexp.MustCompile(`^(?:x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3})`)
 
-// ansi reads a `$'…'` span from just after its opening quote.
+// ansi reads a `$'…'` span from just after its opening quote. A NUL ends the
+// string in bash, so the rest of the span is dropped. `\c…` and `\x{…}` are not
+// decoded here and make the command unreadable.
 func (l *gateLex) ansi(i int, b *strings.Builder) int {
+	ended := false
+	write := func(s string) {
+		if !ended {
+			b.WriteString(s)
+		}
+	}
 	for i < len(l.s) {
 		c := l.s[i]
 		if c == '\'' {
 			return i + 1
 		}
 		if c != '\\' || i+1 >= len(l.s) {
-			b.WriteByte(c)
+			write(l.s[i : i+1])
 			i++
 			continue
+		}
+		if l.s[i+1] == 'c' || strings.HasPrefix(l.s[i+1:], "x{") {
+			l.unreadable = true
 		}
 		if m := gateANSINumberRE.FindString(l.s[i+1 : min(i+10, len(l.s))]); m != "" {
 			digits, base := m, 8
@@ -526,18 +539,22 @@ func (l *gateLex) ansi(i int, b *strings.Builder) int {
 				digits, base = m[1:], 16
 			}
 			n, _ := strconv.ParseUint(digits, base, 32)
-			if m[0] == 'u' || m[0] == 'U' {
-				b.WriteString(string(utf8.AppendRune(nil, rune(n))))
-			} else {
-				b.WriteByte(byte(n))
+			wide := m[0] == 'u' || m[0] == 'U'
+			switch {
+			case (wide && n == 0) || (!wide && byte(n) == 0):
+				ended = true
+			case wide:
+				write(string(utf8.AppendRune(nil, rune(n))))
+			default:
+				write(string([]byte{byte(n)}))
 			}
 			i += 1 + len(m)
 			continue
 		}
 		if e, ok := gateANSIEscapes[l.s[i+1]]; ok {
-			b.WriteByte(e)
+			write(string([]byte{e}))
 		} else {
-			b.WriteString(l.s[i : i+2])
+			write(l.s[i : i+2])
 		}
 		i += 2
 	}
@@ -560,10 +577,19 @@ func gateGitDenies(command string) bool {
 	contacts := false
 	for _, r := range readings {
 		l := gateLexShell(r)
-		if l.overflow {
+		if l.overflow || l.unreadable {
 			return true
 		}
 		vars := gateLoopVars(l.cmds)
+		// Each name is one scan of the text, so many loops leave all unresolved.
+		if len(vars) > gateMaxLoopVars {
+			vars = nil
+		}
+		for name := range vars {
+			if gateAssignsInPlace(r, name) {
+				delete(vars, name)
+			}
+		}
 		for _, c := range l.cmds {
 			write, remote := gitJudgeCommand(c.words, vars)
 			if write {
@@ -592,7 +618,9 @@ func gateLoopVars(cmds []gateSimple) map[string][]string {
 		loops[name]++
 		var values []string
 		for _, v := range w[3:] {
-			if v.expands || v.glob {
+			// bash splits and globs an unquoted reference, so only a plain
+			// word stands for itself.
+			if v.expands || !gateLoopValueRE.MatchString(v.text) {
 				values = nil
 				break
 			}
@@ -600,12 +628,18 @@ func gateLoopVars(cmds []gateSimple) map[string][]string {
 		}
 		vars[name] = values
 	}
+	for _, c := range cmds {
+		if gateMayRebind(c.words) {
+			return nil
+		}
+	}
 	// A name that also stands as a word of its own (`read s`, `s=x`) may be
 	// bound again.
 	mentions := map[string]int{}
 	for _, c := range cmds {
 		for _, w := range c.words {
 			name, _, _ := strings.Cut(w.text, "=")
+			name, _, _ = strings.Cut(name, "[")
 			mentions[strings.TrimSuffix(name, "+")]++
 		}
 	}
@@ -617,11 +651,46 @@ func gateLoopVars(cmds []gateSimple) map[string][]string {
 	return vars
 }
 
+var (
+	gateLoopValueRE = regexp.MustCompile(`^[A-Za-z0-9_./=-]+$`)
+	// gateRebinders are the builtins that can assign a variable.
+	gateRebinders = map[string]bool{
+		"read": true, "declare": true, "typeset": true, "local": true, "export": true, "readonly": true, "mapfile": true,
+		"readarray": true, "getopts": true, "let": true, "eval": true, "source": true, ".": true, "unset": true,
+	}
+)
+
+// gateAssignsInPlace reports an expansion that can assign name: `${name=…}`,
+// `${name:=…}` or arithmetic that mentions it.
+func gateAssignsInPlace(command, name string) bool {
+	n := regexp.QuoteMeta(name)
+	return regexp.MustCompile(`\$\{` + n + `(?:\[[^\]]*\])?:?=|\(\((?:[^)\n]|\)[^)\n])*\b` + n + `\b`).MatchString(command)
+}
+
+// gateMayRebind reports a command that can bind a variable the gate cannot
+// name: an assigning builtin, `printf -v`, or a program that is itself built at
+// run time.
+func gateMayRebind(words []gateWord) bool {
+	pos := gateCommandPosition(words)
+	if pos >= len(words) {
+		return false
+	}
+	w := words[pos]
+	if w.expands && !strings.HasPrefix(w.text, "$(") {
+		return true
+	}
+	if w.text == "printf" {
+		return slices.ContainsFunc(words[pos+1:], func(a gateWord) bool { return strings.HasPrefix(a.text, "-v") })
+	}
+	return gateRebinders[w.text]
+}
+
 // gateMaxExpansions and gateMaxExpandedWords cap the readings of one command's
 // loop variables.
 const (
 	gateMaxExpansions    = 64
 	gateMaxExpandedWords = 256
+	gateMaxLoopVars      = 8
 )
 
 // gateExpandWords returns each reading of words with the loop variables put in.
@@ -674,14 +743,12 @@ var (
 		"winpty": true, "nohup": true, "nice": true, "ionice": true, "timeout": true, "stdbuf": true, "setsid": true,
 		"xargs": true, "watch": true, "flock": true, "chronic": true, "unbuffer": true, "parallel": true,
 	}
-	gateMoreRunnerValueFlags = map[string]map[string]bool{"sudo": {"-u": true, "-g": true}, "env": {"-u": true}}
+	gateMoreRunnerValueFlags = map[string]map[string]bool{"sudo": {"-u": true, "-g": true, "-D": true, "-p": true, "-h": true, "-r": true, "-t": true, "-C": true}, "env": {"-u": true, "-C": true, "--chdir": true, "--unset": true}}
 	gateAssignWordRE         = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=`)
 )
 
-// gateCommandPosition returns the index of the word that names the program, and
-// whether xargs stands in front of it.
-func gateCommandPosition(words []gateWord) (int, bool) {
-	fed := false
+// gateCommandPosition returns the index of the word that names the program.
+func gateCommandPosition(words []gateWord) int {
 	i := 0
 	for i < len(words) {
 		w := words[i]
@@ -691,12 +758,11 @@ func gateCommandPosition(words []gateWord) (int, bool) {
 		case gateAssignWordRE.MatchString(w.raw) || gateCommandKeywords[w.text]:
 			i++
 		case gateCommandRunners[name]:
-			fed = fed || name == "xargs"
 			i++
 			for i < len(words) && strings.HasPrefix(words[i].text, "-") {
 				flag := words[i].text
 				if name == "command" && (flag == "-v" || flag == "-V") {
-					return len(words), fed
+					return len(words)
 				}
 				if gateRunnerValueFlags[name][flag] || gateMoreRunnerValueFlags[name][flag] {
 					i++
@@ -707,10 +773,25 @@ func gateCommandPosition(words []gateWord) (int, bool) {
 				i++
 			}
 		default:
-			return i, fed
+			return i
 		}
 	}
-	return len(words), fed
+	return len(words)
+}
+
+// gateIsLookup reports `command -v` or `-V`, which names programs and runs
+// none.
+func gateIsLookup(words []gateWord) bool {
+	for i := 0; i+1 < len(words); i++ {
+		switch words[i].text {
+		case "command":
+			return words[i+1].text == "-v" || words[i+1].text == "-V"
+		case "rtk", "proxy":
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // gateDashedSubs are the `git-<sub>` programs the gate judges like `git <sub>`:
@@ -734,25 +815,45 @@ var gitWordReaders = map[string]bool{
 	"echo": true, "cat": true, "grep": true, "rg": true, "ls": true, "head": true, "tail": true, "wc": true, "which": true,
 	"type": true, "man": true, "find": true, "select-string": true, "write-host": true, "write-output": true, "file": true,
 	"sed": true, "stat": true, "less": true, "more": true, "bat": true, "sort": true, "uniq": true, "diff": true, "test": true,
+	"cd": true, "pushd": true, "tree": true, "du": true, "nl": true, "od": true, "md5sum": true, "sha256sum": true,
+	"get-content": true, "gc": true, "get-childitem": true, "gci": true, "dir": true, "test-path": true, "sls": true,
 	"[": true, "[[": true, "readlink": true, "realpath": true, "dirname": true, "basename": true, "awk": true, "jq": true,
+}
+
+// gateSkipPrefix drops the keywords and the `for NAME do` header (no `in` list,
+// no separator) that stand in front of a command.
+func gateSkipPrefix(words []gateWord) []gateWord {
+	for {
+		switch {
+		case len(words) > 0 && gateCommandKeywords[words[0].text]:
+			words = words[1:]
+		case len(words) > 2 && (words[0].text == "for" || words[0].text == "select") && words[2].raw == "do":
+			words = words[3:]
+		default:
+			return words
+		}
+	}
 }
 
 // gitJudgeCommand reports whether one simple command is a git write, and
 // whether it can contact a remote.
 func gitJudgeCommand(words []gateWord, vars map[string][]string) (write, remote bool) {
-	for len(words) > 0 && gateCommandKeywords[words[0].text] {
-		words = words[1:]
-	}
+	words = gateSkipPrefix(words)
 	if len(words) == 0 || words[0].text == "for" || words[0].text == "select" || words[0].text == "case" {
 		return false, false // a header holds words, not a command
 	}
-	pos, _ := gateCommandPosition(words)
+	pos := gateCommandPosition(words)
+	if gateIsLookup(words) {
+		return false, false
+	}
 	texts := gateTexts(words)
 	reader, fed := false, false
 	for i, w := range words {
 		head := !reader
 		names := gateWordNames(w)
-		reader = reader || gitWordReaders[names[0]] || (names[0] == "command" && i+1 < len(words) && strings.EqualFold(words[i+1].text, "-v"))
+		// Only the program makes the words after it data: a reader's name can
+		// also be a lock file, a host or an option value.
+		reader = reader || (i == pos && gitWordReaders[names[0]])
 		fed = fed || (head && slices.Contains(names, "xargs"))
 		whole := strings.ToLower(w.text)
 		// The whole word, not its base name: a `/` in a later part of an
@@ -763,7 +864,7 @@ func gitJudgeCommand(words []gateWord, vars map[string][]string) (write, remote 
 		}
 		git, built, dashed := false, false, ""
 		for _, name := range names {
-			if sub, ok := gateDashedSub(name); ok && i == pos {
+			if sub, ok := gateDashedSub(name); ok && head {
 				dashed = sub
 			}
 			git = git || name == "git"
@@ -837,11 +938,12 @@ var (
 	gatePlainRedirRE  = regexp.MustCompile(`^(?:2>&1|[12]?>/dev/null)$`)
 	// gateFetchReadHeads and gateFetchReadSubs are the programs and git
 	// subcommands that may stand beside a command that contacts a remote. The
-	// segment walk still denies a write by any of them.
+	// segment walk judges each of them too. sed is left out: its `w` command
+	// passes the walk and can write the config the next command runs.
 	gateFetchReadHeads = map[string]bool{
 		"echo": true, "cat": true, "head": true, "tail": true, "grep": true, "rg": true, "wc": true, "ls": true, "pwd": true,
 		"true": true, "cut": true, "tr": true, "sort": true, "uniq": true, "date": true, "stat": true, "jq": true, "awk": true,
-		"sed": true, "select-object": true, "select-string": true, "write-host": true, "write-output": true,
+		"select-object": true, "select-string": true, "write-host": true, "write-output": true,
 	}
 	gateFetchReadSubs = map[string]bool{
 		"status": true, "log": true, "show": true, "diff": true, "rev-parse": true, "rev-list": true, "merge-base": true,
@@ -853,7 +955,7 @@ var (
 
 // gitRemoteCommandPlain reports a command made only of plain contacts with a
 // remote and plain reads, joined by `;`, `&&`, `||`, `|` or a newline. It holds
-// no variable, substitution, group, here-document, redirect (other than to the
+// no expansion but `$?`, no substitution, group, here-document, redirect (other than to the
 // null device or stderr to stdout), directory change or assignment (other than
 // the two GIT_ switches that run nothing).
 func gitRemoteCommandPlain(command string) bool {

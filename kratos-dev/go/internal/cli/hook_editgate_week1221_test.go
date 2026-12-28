@@ -478,3 +478,59 @@ func TestOdysseusDecodedGitWordsWeek1221(t *testing.T) {
 		}
 	}
 }
+
+// Security review of the decoder (2026-12-28).
+func TestOdysseusDecoderReviewWeek1221(t *testing.T) {
+	deny := []string{
+		// 1: bash splits and globs an unquoted loop value.
+		`for s in ""; do git $s push; done`, `for s in "-C x"; do git $s push; done`, `for s in "push origin"; do git $s; done`,
+		`for s in "p*"; do git $s; done`, `for o in "x --upload-pack=./evil"; do git ls-remote $o; done`,
+		// 2: the loop variable is bound again.
+		"for s in status; do read s[0]; git $s; done", "for s in status; do s[0]=push; git $s; done",
+		"for s in status; do printf -v s push; git $s; done", "for s in status; do mapfile s; git $s; done",
+		"for s in status; do declare -n s=x; git $s; done", "for s in status; do getopts a s; git $s; done",
+		"for s in status; do let s=1; git $s; done", `for s in status; do read "$n"; git $s; done`,
+		"for s in status; do $R s; git $s; done",
+		// 3: a NUL ends an ANSI-C span; other escapes are unreadable.
+		`git pu$'\0x'sh origin`, `git $'push\x00zz' origin`, `git ls-remote $'--upload-pack=./evil\u0000' .`,
+		`git $'\x{70}ush'`, `git $'\cJ'`,
+		// 4: a `for` header without `in`.
+		"for x do git push origin; done", "select x do git push; done", "for x do git fetch --upload-pack=./evil .; done",
+		// 5: a reader name that is not the program.
+		"flock cat git fetch --upload-pack=./evil .", "ssh echo git fetch ../other", "stdbuf -o grep git fetch ../other",
+		"env -C find git fetch ../other",
+		"ssh echo git ls-remote --upload-pack=./evil .", "function f { ssh cat git remote show origin; }; f",
+		// Fresh-context check of 2532111.
+		`for s in 'push origin'; do git $s; done`, `for s in 'reset --hard'; do git -C . $s; done`, `for s in push\ origin; do git $s; done`,
+		"stdbuf -o 0 git-push origin", "flock -w 5 /tmp/l git-push origin",
+		"for s in status; do declare -n r=s; r=push; git $s; done", "for s in status; do : $((s=1)); git $s; done",
+		"for s in x; do : ${s:=push}; git $s origin; done", "for s in status; do ((s++)); git $s; done",
+		"git config --remove-sec remote.origin && git fetch", "git config --unset-a core.sshCommand && git fetch",
+		"git config --edi && git fetch", "git config edit", `git grep -oO./evil x`, `git grep -rO./evil x`, `git grep -2O./evil x`,
+		"sed -n 'w .git/config' x && git fetch",
+		// 6: a dashed program behind a runner.
+		"ssh host git-push origin", "strace -f git-send-pack x master", "flock cat git-push",
+		"nohup git-push origin", "echo x | xargs git-fetch-pack", "timeout 5 git-send-pack x master", "nice -n 5 git-upload-pack .",
+		// 7: the pager flag of git grep.
+		"git grep --op=./evil x", "git grep --open=./evil x", "git grep -IO./evil x", "git grep -WO./evil x", "git grep -cqO./evil x",
+		// 8: git archive writes through an attached -o.
+		"git archive -oout.tar HEAD", "git archive --o=out.tar HEAD", "git archive --out out.tar HEAD",
+	}
+	for _, cmd := range deny {
+		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "deny" {
+			t.Errorf("%q: decision = %q, want deny", cmd, got)
+		}
+	}
+	allow := []string{
+		"for s in status log; do git $s; done", `for d in a b; do git -C "$d" log -1; done`, "git grep -e -foo", "git grep -eFOO src",
+		"git grep -n -A3 Open src", "git grep --or -e a -e b", "git archive HEAD", "git archive --list", `grep -c $'\t' x.txt`,
+		"cd skills/git-push && ls", "ls skills/git-push", "Get-Content skills/git-push", "du -sh skills/git-push",
+		"git config --get-regexp remote", "git config --includes --get user.name", "git config --list --show-origin",
+		"command -v git-lfs", "for x do echo $x; done", "if grep -q git-push f; then echo y; fi",
+	}
+	for _, cmd := range allow {
+		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
+			t.Errorf("%q: decision = %q, want none", cmd, got)
+		}
+	}
+}

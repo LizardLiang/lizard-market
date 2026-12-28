@@ -202,15 +202,12 @@ const odysseusWriteDenyReason = "Odysseus plans, Ares builds — save the plan, 
 const odysseusBashDenyReason = "Odysseus plan mode may only run read-only inspection commands; this command writes files, runs code, or changes git, network or browser state. Write the command into the plan for Ares to run instead of running it now. Planning is over? Spawn kratos:ares with the approved plan, or load Iris (Skill kratos:iris): either one ends plan mode."
 
 var (
-	// gateGitGrepPagerRE matches `git grep -O[<pager>]`, also at the end of a
-	// flag cluster, and `--open-files-in-pager[=<pager>]`: it runs the named
-	// program. It is matched against one argument.
-	gateGitGrepPagerRE = regexp.MustCompile(`^(?:-[EFGHILPachilnpqvwz]*O|--open)`)
 	// gateGitExtcmdRE matches `git difftool -x <cmd>` / `--extcmd`.
 	gateGitExtcmdRE = regexp.MustCompile(`^(?:-[dgy]*x|--ext)`)
-	// gateGitArchiveRemoteRE matches the `git archive` flags that contact a
-	// remote and name the program that serves it.
-	gateGitArchiveRemoteRE = regexp.MustCompile(`^(?:--rem|--exe)`)
+	// gateGitArchiveWriteRE matches the `git archive` flags that write a file
+	// (`-o<file>`, `--output` cut short) or contact a remote and name the
+	// program that serves it.
+	gateGitArchiveWriteRE = regexp.MustCompile(`^(?:-o|--o|--rem|--exe)`)
 	// gateGitUploadPackRE matches the ls-remote flags that name a program to
 	// run, cut short or with the value attached. It is matched against one
 	// argument.
