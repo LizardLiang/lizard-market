@@ -158,11 +158,11 @@ func kratosSubcommandPasses(args []string, root string) bool {
 }
 
 // kratosDestinationPasses judges the commands that write a file at a path the
-// caller names: that path must be a planning artifact, as for Write and Edit.
+// caller names: that path must be a planning artifact under root.
 func kratosDestinationPasses(subcommand string, rest []string, root string) bool {
 	switch subcommand {
 	case "template":
-		// `template copy <name> <dest>`; any other shape hides which word is dest.
+		// `template copy <name> <dest>`; a `copy` in any other shape does not pass.
 		if !slices.Contains(rest, "copy") {
 			return true
 		}
