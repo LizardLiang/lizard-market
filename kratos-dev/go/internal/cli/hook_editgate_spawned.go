@@ -31,7 +31,7 @@ import (
 
 // aresGitDenyReason is the deny text for a forbidden git form in an Ares
 // subagent.
-const aresGitDenyReason = "Ares never runs git stash/checkout/switch/restore/clean or a hard reset outside its own .claude/worktrees/agent-<id>/ checkout, which it reaches with one cd \"<absolute own worktree>\" && ... chain or git -C <absolute own worktree> ..., except git restore --staged with explicit file paths: worktrees share one stash list and the user's dirty files are off-limits. Baseline = copy the files to the scratchpad or use a temporary worktree (git worktree add). Creating a branch (checkout -b / switch -c) is allowed. In a throwaway copy under the OS temp directory or the session scratchpad, run it as one whole command: git -C <absolute plain path> ... (no quotes or variables in the path; stash stays denied)."
+const aresGitDenyReason = "Ares never runs git stash/checkout/switch/restore/clean or a hard reset outside its own .claude/worktrees/agent-<id>/ checkout, which it reaches with one cd \"<absolute own worktree>\" && ... chain or git -C <absolute own worktree> ..., except git restore --staged with explicit file paths: worktrees share one stash list and the user's dirty files are off-limits. Baseline = copy the files to the scratchpad or use a temporary worktree (git worktree add). Creating a branch (checkout -b / switch -c) is allowed."
 
 // aresHookBypassDenyReason is the deny text for a commit that skips the
 // project's own hooks.
@@ -413,9 +413,6 @@ func aresBashGateWith(command, cwd, agentID string, missionRoot func() string) (
 		if !aresForbiddenGit(seg, own) {
 			continue
 		}
-		if !gateRunsGitStash(seg.raw) && gateScratchCopy(command, cwd) {
-			continue
-		}
 		if !own && !looked && missionRoot != nil {
 			looked = true
 			if root := missionRoot(); root != "" {
@@ -509,7 +506,7 @@ const readOnlyChildMarker = "WORKING TREE IS READ-ONLY"
 
 // readOnlyChildDenyReason is the deny text for a mutating git form in a
 // read-only review child.
-const readOnlyChildDenyReason = "This agent's prompt declares the working tree read-only (Hermes review child or validator). git checkout/switch/reset/stash/clean/restore are not available here; inspect with git show <rev>:<path>, git diff and git log instead. In a throwaway copy under the OS temp directory or the session scratchpad, run it as one whole command: git -C <absolute plain path> ... (no quotes or variables in the path; stash stays denied)."
+const readOnlyChildDenyReason = "This agent's prompt declares the working tree read-only (Hermes review child or validator). git checkout/switch/reset/stash/clean/restore are not available here; inspect with git show <rev>:<path>, git diff and git log instead."
 
 // gateMutatingGitRE matches the git forms a read-only child may not run, on
 // the effective text of one segment. Unlike the Ares rule, branch creation is
@@ -569,11 +566,7 @@ func mutatingGitSegment(command string) bool {
 // other spawned agent's Bash call stays a pure string check. An unreadable
 // or marker-less transcript fails open.
 func readOnlyChildGitGate(input preToolUseInput) editGateResult {
-	command := input.ToolInput.Command
-	if !mutatingGitSegment(command) {
-		return editGateResult{}
-	}
-	if !gateRunsGitStash(command) && gateScratchCopy(command, input.Cwd) {
+	if !mutatingGitSegment(input.ToolInput.Command) {
 		return editGateResult{}
 	}
 	head := gateReadTranscriptHead(spawnedTranscriptPath(input))
