@@ -132,7 +132,9 @@ func TestCredentialGuardSpawnedAgentWeek1221(t *testing.T) {
 // state. A plain fetch only moves remote-tracking refs; every other form stays
 // denied.
 func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
-	allow := []string{"git fetch", "git fetch origin", "git fetch -q origin master", "git fetch --all --tags", "git -C /tmp fetch origin"}
+	allow := []string{"git fetch", "git fetch origin", "git fetch -q origin master", "git fetch --all --tags", "git -C /tmp fetch origin",
+		"GIT_TERMINAL_PROMPT=0 git fetch origin", "git log -1 HEAD@{1}", "git show stash@{0}", "git diff HEAD@{1}..HEAD@{0}",
+	}
 	for _, cmd := range allow {
 		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
 			t.Errorf("%q: decision = %q, want none", cmd, got)
@@ -143,6 +145,10 @@ func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
 		"git fetch ext::sh", "git fetch origin +refs/heads/*:refs/heads/*", "git -c core.sshCommand=x fetch", "git fetch && git merge origin/master", "git pull",
 		"ls \n>&2 rm x", "ls\n 2>/dev/null rm x",
 		"git fetch origin $(rm -rf x)", "git fetch -o origin",
+		`git "fetch" origin {--upload-pack=./evil,-q}`, `git f'etch' origin {a:a,b:b}`, `X=fetch; git $X origin {a:a,b:b}`,
+		"git fetch origin refs/heads/{1..3}",
+		"GIT_SSH=./evil git fetch", "GIT_PROXY_COMMAND=./evil git fetch", "GIT_EXEC_PATH=/tmp/x git fetch", "GIT_ASKPASS=./evil git fetch",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.sshCommand GIT_CONFIG_VALUE_0=./evil git fetch", "SSH_ASKPASS=./evil git fetch",
 		"git fetch origin {master:master,dev:dev}", "git fetch {--upload-pack=./evil,origin}", "git fetch origin {--prune,-q}",
 	}
 	for _, cmd := range deny {

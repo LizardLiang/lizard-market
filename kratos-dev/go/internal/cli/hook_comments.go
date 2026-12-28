@@ -130,7 +130,7 @@ func aresCommentGateFailure(report, cwd string) string {
 	if err != nil {
 		return ""
 	}
-	out, err := exec.Command(git, "-C", cwd, "show", "--format=", "--unified=0", "--no-color", hash).Output()
+	out, err := exec.Command(git, "-C", cwd, "show", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--format=", "--unified=0", "--no-color", hash).Output()
 	if err != nil {
 		debugLog("comment gate: git show %s in %s: %v", hash, cwd, err)
 		return ""

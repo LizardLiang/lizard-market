@@ -93,11 +93,28 @@ func leadingAssignmentHijacks(body string) bool {
 		if m == "" {
 			return false
 		}
-		if name, _, ok := strings.Cut(strings.TrimSpace(m), "="); ok && gateHijackVars[strings.ToUpper(name)] {
+		if name, _, ok := strings.Cut(strings.TrimSpace(m), "="); ok && gateHijackVar(name) {
 			return true
 		}
 		rest = rest[len(m):]
 	}
+}
+
+// gateGitSafeVars are the GIT_ variables that run no program and name no
+// config: every other GIT_ name counts as a hijack (GIT_SSH, GIT_PROXY_COMMAND,
+// GIT_EXEC_PATH, GIT_ASKPASS, the GIT_CONFIG_COUNT/KEY/VALUE triple, …).
+var gateGitSafeVars = map[string]bool{
+	"GIT_TERMINAL_PROMPT": true, "GIT_OPTIONAL_LOCKS": true, "GIT_DIR": true, "GIT_WORK_TREE": true,
+}
+
+// gateHijackVar reports whether assigning the named variable changes which
+// program or script a later command runs.
+func gateHijackVar(name string) bool {
+	n := strings.ToUpper(strings.TrimSpace(name))
+	if gateHijackVars[n] || n == "SSH_ASKPASS" {
+		return true
+	}
+	return strings.HasPrefix(n, "GIT_") && !gateGitSafeVars[n]
 }
 
 // sedVarOperandOK accepts `sed [flags] <script> "$f"` when the variable is the
@@ -247,9 +264,10 @@ func odysseusShellWriteKind(command, root string) shellWriteKind {
 		return shellWriteFound
 	}
 	// The segment walk cuts at a brace, so `git fetch origin {a:b,c:d}` would
-	// reach gitFetchIsPlain as `git fetch origin`; bash expands the braces
-	// into refspecs or flags (2026-12-28 review).
-	if gitFetchBraceRE.MatchString(maskQuotedNested(c)) {
+	// reach gitWrites as `git fetch origin`; bash expands the braces into
+	// refspecs or flags. The subcommand word is not looked for: it can be
+	// quoted or come from a variable (2026-12-28 reviews).
+	if gitBraceExpansionRE.MatchString(maskQuotedNested(c)) {
 		return shellWriteFound
 	}
 	segs, flatRaw, flatMasked := flattenShellSegments(c)
@@ -930,9 +948,10 @@ func opensPlanPageWithBrowser(args []string) bool {
 // that writes a local branch and no `ext::` transport) and no leading dash.
 var gitFetchPlainArgRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 
-// gitFetchBraceRE matches a git fetch with an unquoted brace later in the same
-// simple command.
-var gitFetchBraceRE = regexp.MustCompile(`\bgit\b[^;&|\r\n]*\bfetch\b[^;&|\r\n]*[{}]`)
+// gitBraceExpansionRE matches an unquoted brace expansion (`{a,b}` or
+// `{1..3}`) after a git head in the same simple command. A revision such as
+// `stash@{0}` or `HEAD@{1}` has neither a comma nor `..` inside the braces.
+var gitBraceExpansionRE = regexp.MustCompile(`\bgit\b[^;&|\r\n]*\{[^}\s]*(?:,|\.\.)`)
 
 // gitFetchIsPlain reports whether a `git fetch` only updates remote-tracking
 // refs: the planner reads the latest remote state before it plans (3 denials
