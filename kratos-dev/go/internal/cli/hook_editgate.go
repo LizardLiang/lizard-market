@@ -132,7 +132,7 @@ func gateOpensPlanPage(raw string) bool {
 // session-tracking calls references/agent-protocol.md mandates for every agent.
 // Mutating subcommands — spec archive, pipeline update, session start, init,
 // install — are deliberately absent and stay denied.
-var gateKratosReadOnlySubcommandRE = regexp.MustCompile(`(?i)^(?:slug|now|version|--version|template\s+get|spec\s+(?:validate|list)|agent\s+(?:load|protocol)|session\s+active|pipeline\s+(?:get|status|next|discover)|feedback\s+list|memory\s+(?:list|add)|profile\s+list|todo\s+list|step\s+record-(?:agent|file)|verify)\b`)
+var gateKratosReadOnlySubcommandRE = regexp.MustCompile(`(?i)^(?:slug|now|version|--version|template\s+get|spec\s+(?:validate|list)|agent\s+(?:load|protocol)|session\s+active|pipeline\s+(?:get|status|next|discover)|feedback\s+list|memory\s+(?:list|add)|profile\s+list|todo\s+list|step\s+record-(?:agent|file)|verify|fetch)\b`)
 
 // Any shell metacharacter disqualifies a kratos command. This is what makes it
 // safe to check the kratos allowlist *before* the segment heuristics: without
@@ -312,9 +312,10 @@ var credentialLeadingEnvVarRE = regexp.MustCompile(`(?i)^(?:PGPASSWORD|SQLCMDPAS
 // running: `rtk` (this user's own shell prefix on every command, per his
 // global instructions — `rtk proxy` is the same wrapper, its `proxy`
 // subcommand only turns rtk's own output filtering off), a timing prefix,
-// `sudo`, Git Bash's `winpty` TTY wrapper, and `env` (its own VAR=value
-// arguments are peeled off one at a time by gateLeadingAssignmentRE below).
-var gateWrapperHeadRE = regexp.MustCompile(`(?i)^\s*(?:rtk(?:\s+proxy)?|time|sudo|winpty|env)\b\s*`)
+// `sudo`, Git Bash's `winpty` TTY wrapper, `env` (its own VAR=value
+// arguments are peeled off one at a time by gateLeadingAssignmentRE below)
+// and bash's `builtin`.
+var gateWrapperHeadRE = regexp.MustCompile(`(?i)^\s*(?:rtk(?:\s+proxy)?|time|sudo|winpty|env|builtin)\b\s*`)
 
 // gateCommandWrapperRE matches the `command` builtin, except `command -v`:
 // that form only checks whether a program exists and never runs it, so it is
@@ -326,7 +327,7 @@ var gateCommandWrapperRE = regexp.MustCompile(`(?i)^\s*command\s+(?:-v\b)?`)
 // token — env's own arguments, or a bare assignment before the real command
 // (`PGPASSWORD=hunter2 psql …`) — so the head resolved below is the program
 // actually running, not the variable being set.
-var gateLeadingAssignmentRE = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*=\S*\s*`)
+var gateLeadingAssignmentRE = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]\s]*\])?\+?=\S*\s*`)
 
 // gateStripCommandWrappers strips only transparent wrapper tokens — rtk (and
 // rtk proxy), a timing prefix, sudo, winpty, env, and command (unless
@@ -836,14 +837,21 @@ func odysseusShellDecision(c, root string) (res editGateResult) {
 	if isReadOnlyKratosCommand(c) {
 		return editGateResult{}
 	}
+	reason := odysseusBashDenyReason
 	switch odysseusShellClassifier(c, root) {
 	case shellNoWrite:
 		return editGateResult{}
 	case shellDocRedirect:
-		return editGateResult{Decision: "deny", Reason: odysseusDocRedirectDenyReason}
+		reason = odysseusDocRedirectDenyReason
 	}
-	return editGateResult{Decision: "deny", Reason: odysseusBashDenyReason}
+	if commandRunsGitFetch(c) {
+		reason += " " + odysseusFetchHint
+	}
+	return editGateResult{Decision: "deny", Reason: reason}
 }
+
+// odysseusFetchHint names the replacement for a denied shell fetch.
+const odysseusFetchHint = "To fetch, run `kratos fetch` or `kratos fetch <remote>` instead of `git fetch`."
 
 // irisGate caps distinct project source files per user turn and denies a shell
 // command that edits a file. Allows are silent — the gate never widens Iris's

@@ -45,6 +45,7 @@ func main() {
 	rootCmd.AddCommand(cli.HermesListCmd())
 	rootCmd.AddCommand(cli.SpecCmd())
 	rootCmd.AddCommand(cli.SlugCmd())
+	rootCmd.AddCommand(cli.FetchCmd())
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

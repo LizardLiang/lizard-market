@@ -129,11 +129,11 @@ func TestCredentialGuardSpawnedAgentWeek1221(t *testing.T) {
 }
 
 // The planner fetches before it plans, so the plan reads the current remote
-// state. A plain fetch only moves remote-tracking refs; every other form stays
-// denied.
+// state. It fetches with `kratos fetch`, which validates its own arguments;
+// `git fetch` in the shell is a write in every form.
 func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
-	allow := []string{"git fetch", "git fetch origin", "git fetch -q origin master", "git fetch --all --tags", "git -C /tmp fetch origin",
-		"GIT_TERMINAL_PROMPT=0 git fetch origin", "git log -1 HEAD@{1}", "git show stash@{0}", "git diff HEAD@{1}..HEAD@{0}", "git log -1 @{upstream}", "git log -1 @{-1}",
+	allow := []string{"kratos fetch", "kratos fetch origin", "git status", "git log -1 HEAD@{1}", "git show stash@{0}", "git -C /tmp status", "git ls-remote origin",
+		"git diff HEAD@{1}..HEAD@{0}", "git log -1 @{upstream}", "git log -1 @{-1}",
 	}
 	for _, cmd := range allow {
 		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "" {
@@ -156,10 +156,45 @@ func TestOdysseusPlainGitFetchWeek1221(t *testing.T) {
 		"export -n GIT_SSH=./evil; git fetch", "declare -x GIT_SSH=./evil; git fetch", "typeset -x GIT_SSH=./evil; git fetch", "readonly GIT_SSH=./evil; git fetch",
 		"HOME=/tmp/evil git fetch", "XDG_CONFIG_HOME=/tmp/evil git fetch", "export HOME=/tmp/evil; git fetch",
 		"git fetch origin {master:master,dev:dev}", "git fetch {--upload-pack=./evil,origin}", "git fetch origin {--prune,-q}",
+		// A shell fetch in any form: `kratos fetch` replaces it.
+		"git fetch", "git fetch origin", "git fetch --all --tags", "git -C /tmp fetch origin", `"git" fetch origin`,
+		"git fetch -q origin master", "GIT_TERMINAL_PROMPT=0 git fetch origin",
+		"kratos fetch origin; rm x", "kratos fetch origin && git merge origin/master", "kratos fetch $(rm x)", "kratos fetch origin > out.txt",
+		// Brace expansion hides a write from the segment walk.
+		"git branch {-D,main}", "git diff {--output=/tmp/x,HEAD}", "git remote {remove,origin}",
 	}
 	for _, cmd := range deny {
 		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != "deny" {
 			t.Errorf("%q: decision = %q, want deny", cmd, got)
+		}
+	}
+}
+
+// Appending, element assignment and the `builtin` wrapper assign a hijack
+// variable as a plain assignment does. Each command is read-only without it.
+func TestOdysseusHijackAssignmentForms(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"GIT_SSH+=evil git ls-remote origin": "deny", "GIT_SSH[0]=evil git ls-remote origin": "deny",
+		"builtin export GIT_SSH=./evil; git ls-remote origin": "deny", "builtin declare -x GIT_SSH=./evil; git ls-remote origin": "deny",
+		"export LD_PRELOAD+=/tmp/evil.so; git status": "deny",
+		"GIT_TERMINAL_PROMPT=0 git ls-remote origin":  "", "git ls-remote origin": "", "git status": "",
+	} {
+		if got := odysseusShellDecisionIn(t, "Bash", "", cmd); got != want {
+			t.Errorf("%q: decision = %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+// A denied shell fetch names its replacement; no other deny does.
+func TestOdysseusGitFetchDenyReason(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"git fetch": true, "git -C /tmp fetch origin": true, `"git" fetch origin`: true,
+		"cd x && git fetch --all": true, "GIT_SSH=./evil git fetch": true, "git fetch origin > out.txt": true,
+		"git push": false, "rm fetch": false, `git commit -m "git fetch"`: false, "kratos fetch origin; rm x": false,
+	} {
+		got := odysseusBashDecision(cmd)
+		if got.Decision != "deny" || strings.Contains(got.Reason, odysseusFetchHint) != want {
+			t.Errorf("%q: decision %q, reason %q, want hint %v", cmd, got.Decision, got.Reason, want)
 		}
 	}
 }

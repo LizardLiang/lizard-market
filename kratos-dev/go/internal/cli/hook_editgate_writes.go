@@ -134,7 +134,8 @@ var gateGitSafeVars = map[string]bool{"GIT_TERMINAL_PROMPT": true, "GIT_OPTIONAL
 // gateHijackVar reports whether assigning the named variable changes which
 // program or script a later command runs.
 func gateHijackVar(name string) bool {
-	n := strings.ToUpper(strings.TrimSpace(name))
+	// `NAME+=` appends and `NAME[0]=` writes element 0, which is NAME itself.
+	n, _, _ := strings.Cut(strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(name)), "+"), "[")
 	if gateHijackVars[n] || n == "SSH_ASKPASS" {
 		return true
 	}
@@ -287,10 +288,10 @@ func odysseusShellWriteKind(command, root string) shellWriteKind {
 	if gatePSMethodWriteRE.MatchString(maskQuotedNested(c)) {
 		return shellWriteFound
 	}
-	// The segment walk cuts at a brace, so `git fetch origin {a:b,c:d}` would
-	// reach gitWrites as `git fetch origin`; bash expands the braces into
-	// refspecs or flags. The subcommand word is not looked for: it can be
-	// quoted or come from a variable (2026-12-28 reviews).
+	// The segment walk cuts at a brace, so `git branch {-D,main}` would reach
+	// gitWrites as `git branch`; bash expands the braces into flags and
+	// operands. The subcommand word is not looked for: it can be quoted or come
+	// from a variable (2026-12-28 reviews).
 	if gitCommandHasBrace(maskQuotedNested(c)) {
 		return shellWriteFound
 	}
@@ -968,10 +969,6 @@ func opensPlanPageWithBrowser(args []string) bool {
 	return page
 }
 
-// gitFetchPlainArgRE matches a remote or branch name: no colon (so no refspec
-// that writes a local branch and no `ext::` transport) and no leading dash.
-var gitFetchPlainArgRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
-
 // gitCommandRE matches a git head and the rest of its simple command.
 var gitCommandRE = regexp.MustCompile(`\bgit\b[^;&|\r\n]*`)
 
@@ -1005,38 +1002,51 @@ func gitCommandHasBrace(masked string) bool {
 	return false
 }
 
-// gitFetchIsPlain reports whether a `git fetch` only updates remote-tracking
-// refs: the planner reads the latest remote state before it plans (3 denials
-// in the week of 2026-12-21; the user lifted the 2026-11-09 ban on
-// 2026-12-28). Any flag but --all, --tags and --quiet stays a write: --prune
-// deletes refs, --upload-pack runs a program, -f and a refspec rewrite local
-// branches.
-func gitFetchIsPlain(rest []string) bool {
-	for _, a := range rest {
-		switch a {
-		case "--all", "--tags", "-q", "--quiet":
+// gitSubcommandIndex is the position of the subcommand in the words after
+// `git`: the first word that is neither a global option nor its value.
+func gitSubcommandIndex(args []string) int {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if gateGitOptionWithValue[args[i]] {
+			i++
+		}
+		i++
+	}
+	return i
+}
+
+// commandRunsGitFetch reports a segment that runs `git … fetch`. It only picks
+// the deny text; the deny itself comes from gitWrites.
+func commandRunsGitFetch(command string) bool {
+	segs, _, _ := flattenShellSegments(stripHeredocBodies(command))
+	for _, seg := range segs {
+		body := strings.TrimSpace(seg.raw)
+		for {
+			loc := gateLeadingKeywordRE.FindStringIndex(body)
+			if loc == nil || loc[1] == 0 {
+				break
+			}
+			body = strings.TrimSpace(body[loc[1]:])
+		}
+		if gateSegmentHead(body) != "git" {
 			continue
 		}
-		if !gitFetchPlainArgRE.MatchString(a) {
-			return false
+		args := gateSegmentTokens(body)[1:]
+		if i := gitSubcommandIndex(args); i < len(args) && strings.EqualFold(args[i], "fetch") {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func gitWrites(args []string, masked string) bool {
-	i := 0
-	for i < len(args) && strings.HasPrefix(args[i], "-") {
-		a := args[i]
+	i := gitSubcommandIndex(args)
+	for _, a := range args[:min(i, len(args))] {
 		// -c sets config such as core.pager or an alias, --config-env reads it
 		// from a variable and --exec-path swaps the git programs: all run code.
 		if strings.HasPrefix(a, "-c") || strings.HasPrefix(a, "--config-env") || strings.HasPrefix(a, "--exec-path") {
 			return true
 		}
-		if gateGitOptionWithValue[a] {
-			i++
-		}
-		i++
 	}
 	if i >= len(args) {
 		return false
@@ -1044,8 +1054,6 @@ func gitWrites(args []string, masked string) bool {
 	sub := strings.ToLower(args[i])
 	rest := args[i+1:]
 	switch {
-	case sub == "fetch" && gitFetchIsPlain(rest):
-		return false
 	case gateGitWriteSubs[sub]:
 		return true
 	case sub == "stash":
